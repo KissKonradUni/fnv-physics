@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 
 #include "src/engine.h"
 #include "src/log.h"
@@ -30,7 +31,9 @@ Profile MakeDefaultProfile() {
     RegionDef region;
     region.name = side[7] == 'L' ? "Left" : "Right";
     region.bone = side;
-    region.shape.radii = {5.5f, 5.5f, 5.5f};
+    // owner, first try: forward a little (along Spine2's +Y) and slightly larger
+    region.shape.centre = {0, 2.0f, 0};
+    region.shape.radii = {6.0f, 6.0f, 6.0f};
     region.shape.falloff = 1.5f;
     region.dynamics.frequency = 2.2f;
     region.dynamics.damping = 0.2f;
@@ -52,15 +55,31 @@ Profile MakeDefaultProfile() {
     butt.regions.push_back(region);
   }
   profile.groups = {breasts, butt};
-  profile.weapon.dynamics.frequency = 2.0f;
-  profile.weapon.dynamics.damping = 0.15f;
+  // owner, first try: a bit too jiggly at 2.0 Hz, damping 0.15, 10°
+  profile.weapon.maxAngleDegrees = 7;
+  profile.weapon.dynamics.frequency = 2.8f;
+  profile.weapon.dynamics.damping = 0.3f;
   profile.weapon.dynamics.gravity = 0;
   profile.weapon.dynamics.limit = {8, 8, 8};
   return profile;
 }
 
+// Self-test bisection switches (FNV_PHYSICS_DEBUG=noweapon,nolookup).
+bool DebugFlag(const char* flag) {
+  char value[64] = {};
+  return GetEnvironmentVariableA("FNV_PHYSICS_DEBUG", value, sizeof value) && std::strstr(value, flag);
+}
+const bool g_noWeapon = DebugFlag("noweapon"), g_noLookup = DebugFlag("nolookup");
+
 Profile g_profile = MakeDefaultProfile();
-Settings g_settings;
+Settings g_settings = [] {
+  Settings settings;
+  // self-test bisection: FNV_PHYSICS_SIM=0 starts with the simulation off
+  char value[8] = {};
+  if (GetEnvironmentVariableA("FNV_PHYSICS_SIM", value, sizeof value) && value[0] == '0')
+    settings.enabled = false;
+  return settings;
+}();
 uint32_t g_profileVersion = 1, g_boundVersion = 0;
 std::vector<ActorState> g_actors;
 Stats g_stats;
@@ -104,7 +123,30 @@ void UpdateWeapon(ActorState& actor, float seconds) {
         node = child;
         break;
       }
-  const bool holstered = node && !scene::IsWeaponOut(actor.ref);
+  // Only some weapon types swing: melee and unarmed ones spin about their grip (owner).
+  if (node != weapon.checkedNode) {
+    weapon.checkedNode = node;
+    weapon.allowed = false;
+    weapon.label.clear();
+    const std::string name = node ? scene::Name(node) : std::string();
+    const uint32_t formId = scene::FormIdInName(name);
+    const uintptr_t form = formId && !g_noLookup ? scene::LookupForm(formId) : 0;
+    if (g_noLookup) weapon.allowed = true;
+    if (form && scene::Get<uint8_t>(form + engine::form::kType) == engine::weapon::kFormType) {
+      const uint8_t type = scene::Get<uint8_t>(form + engine::weapon::kWeaponType);
+      const bool melee = type <= engine::weapon::kTwoHandMelee;
+      const bool thrown = type >= engine::weapon::kOneHandGrenade;
+      weapon.allowed = (!melee || def.melee) && (!thrown || def.thrown);
+      static constexpr const char* kTypes[] = {
+          "unarmed", "one-hand melee", "two-hand melee", "pistol", "energy pistol", "rifle",
+          "automatic", "energy rifle", "two-hand handle", "launcher", "grenade", "mine",
+          "lunchbox mine", "thrown"};
+      weapon.label = name + ", " + (type <= engine::weapon::kOneHandThrown ? kTypes[type] : "?");
+    } else if (node) {
+      weapon.label = name + ", type unknown: not swung";
+    }
+  }
+  const bool holstered = node && weapon.allowed && !scene::IsWeaponOut(actor.ref);
   if (!def.enabled || !holstered || node != weapon.node) RestoreWeapon(weapon);
   if (!def.enabled || !holstered) return;
   if (!weapon.node) {
@@ -165,6 +207,9 @@ void Bind(ActorState& actor) {
       state.group = g;
       state.region = r;
       state.bone = scene::Find(actor.root, group.regions[r].bone.c_str());
+      // the bone's rest rotation relative to its parent (soft-body bones are not animated)
+      if (state.bone && group.regions[r].parentAxes)
+        state.axes = scene::Get<Mat3>(state.bone + engine::av::kLocalRotate).Transposed();
       actor.regions.push_back(state);
     }
   }
@@ -270,7 +315,7 @@ void Update() {
         if (!region.bone) continue;
         const RegionDef& def = g_profile.groups[region.group].regions[region.region];
         region.boneWorld = WorldTransform(region.bone);
-        region.restWorld = region.boneWorld.Apply(def.shape.centre);
+        region.restWorld = region.boneWorld.Apply(region.axes * def.shape.centre);
         region.lastStep = soft::Step(region.particle, def.dynamics, region.restWorld,
                                      region.boneWorld.rotate, stats.seconds);
         region.localOffset = soft::LocalOffset(region.particle, region.boneWorld.rotate,
@@ -279,7 +324,7 @@ void Update() {
         stats.substeps += region.lastStep.substeps;
         stats.resets += region.lastStep.reset;
       }
-      UpdateWeapon(*actor, stats.seconds);
+      if (!g_noWeapon) UpdateWeapon(*actor, stats.seconds);
     }
     g_boundVersion = g_profileVersion;
   }

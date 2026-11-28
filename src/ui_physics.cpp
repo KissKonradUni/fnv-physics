@@ -35,8 +35,9 @@ bool Project(const float rows[3][4], const Vec3& p, ImVec2& out) {
 void DrawRegion(ImDrawList* list, const float rows[3][4], const world::RegionState& region,
                 const world::RegionDef& def) {
   const Transform& bone = region.boneWorld;
-  const Mat3 axes = EulerDegrees(def.shape.rotationDegrees);
-  const Vec3 centre = def.shape.centre + region.localOffset;
+  // shape axes in the bone's frame (region.axes maps parent axes into it)
+  const Mat3 axes = region.axes * EulerDegrees(def.shape.rotationDegrees);
+  const Vec3 centre = region.axes * def.shape.centre + region.localOffset;
   // three great circles of the displaced ellipsoid
   for (int plane = 0; plane < 3; ++plane) {
     ImVec2 previous{};
@@ -137,6 +138,10 @@ void PhysicsTab() {
         world::RegionDef& region = group.regions[r];
         ImGui::PushID(r);
         if (ImGui::TreeNode("region", "%s (%s)", region.name.c_str(), region.bone.c_str())) {
+          if (ImGui::Checkbox("Parent bone's axes", &region.parentAxes)) world::ProfileChanged();
+          ImGui::SetItemTooltip(
+              "Centre and rotation along the parent bone's axes, so mirrored bones share "
+              "forward. Off: along this bone's own axes.");
           ShapeEditor(region.shape);
           ImGui::Spacing();
           DynamicsEditor(region.dynamics);
@@ -150,6 +155,11 @@ void PhysicsTab() {
   if (ImGui::CollapsingHeader("Holstered weapon")) {
     world::WeaponDef& weapon = profile.weapon;
     ImGui::Checkbox("Enabled##weapon", &weapon.enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("Melee", &weapon.melee);
+    ImGui::SetItemTooltip("Melee and unarmed weapons spin about their grip: off by default.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Thrown", &weapon.thrown);
     Drag3("Tip (model units)", weapon.tip, 0.1f, -60, 60, "%.1f");
     ImGui::SetItemTooltip("The end that swings, in the weapon model's own frame.");
     ImGui::SliderFloat("Max angle", &weapon.maxAngleDegrees, 0, 45, "%.0f°");
@@ -174,6 +184,7 @@ void PhysicsTab() {
       ImGui::SameLine();
       ImGui::TextDisabled("[weapon %.1f°]", actor.weapon.angleDegrees);
     }
+    if (!actor.weapon.label.empty()) ImGui::TextDisabled("   %s", actor.weapon.label.c_str());
   }
 }
 

@@ -38,6 +38,7 @@ Actor Read(uintptr_t ref, const scene::Vec3& playerPosition) {
     if (!bone.node) continue;
     bone.parent = scene::Name(Get<uintptr_t>(bone.node + engine::av::kParent));
     bone.local = scene::LocalTranslate(bone.node);
+    bone.localRotate = Get<Mat3>(bone.node + engine::av::kLocalRotate);
     bone.world = scene::WorldTranslate(bone.node);
     if (scene::IsNode(bone.node))
       for (uintptr_t child : scene::Children(bone.node))

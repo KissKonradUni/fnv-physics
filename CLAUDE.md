@@ -156,6 +156,10 @@ captures/          self-test screenshots and logs (gitignored)
   numbers from `stat`, `time`, `$EPOCHREALTIME` and the like.
 - **Headless runs are fast** (hundreds of fps): waits that must cover animations are in
   milliseconds, not frames.
+- **Check every engine address you call against the decomp** (`build/units.json`: it must be a
+  function's entry for this runtime). Mod headers mix runtime and GECK constants (`#if
+  RUNTIME` / `#elif EDITOR`): xNVSE's `LookupFormByID = 0x004F9620` is the GECK's and lands
+  mid-function in the game, which corrupted memory. Prefer reading engine data over calling.
 - **The game's process name is `[FNV] Main`**, not `FalloutNV.exe` (a mod names the main
   thread). Detect the game by the Windows path in argv[0] (`tools/gamecheck.sh`).
 - **Mod INIs the game rewrites** (e.g. `Data/config/*.ini`) live in modlink's overwrite

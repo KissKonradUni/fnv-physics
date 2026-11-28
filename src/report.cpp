@@ -31,6 +31,10 @@ bool WriteActors(const std::string& path) {
       std::fprintf(file, "   %-16s parent \"%s\" local (%.2f %.2f %.2f) world (%.1f %.1f %.1f)",
                    actors::kBones[i], bone.parent.c_str(), bone.local.x, bone.local.y,
                    bone.local.z, bone.world.x, bone.world.y, bone.world.z);
+      const Mat3& r = bone.localRotate;
+      std::fprintf(file, " rot [%.2f %.2f %.2f | %.2f %.2f %.2f | %.2f %.2f %.2f]", r.m[0][0],
+                   r.m[0][1], r.m[0][2], r.m[1][0], r.m[1][1], r.m[1][2], r.m[2][0], r.m[2][1],
+                   r.m[2][2]);
       if (!bone.children.empty()) {
         std::fprintf(file, " children %zu:", bone.children.size());
         for (const std::string& child : bone.children) std::fprintf(file, " [%s]", child.c_str());

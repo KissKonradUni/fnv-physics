@@ -195,3 +195,24 @@ docs/shader-census.md has the numbers.
 - Defaults (placeholders, gravity off): breasts on `breast.L/R` (2.2 Hz, ζ 0.2, limit 2.5),
   buttocks on `Bip01 L/R Buttock` (2.8 Hz, ζ 0.3, limit 2), weapon tip (0, 25, 0), 10° max.
 - Cost: 8 to 12 µs per frame for 3 actors and 8 regions.
+
+## 2026-11-28 — Owner's first play of M3, and a crash of ours
+
+- **Melee and unarmed weapons spun about their grip** (power fist, machete): only firearms swing
+  by default; melee/unarmed and grenades/mines/thrown are menu options. The type comes from the
+  weapon form named in the model node (`Weapon WeapLaserRifle (00004336)`), looked up in the
+  engine's form map. Unknown type: no swing.
+- **Crash of ours:** the first lookup called xNVSE's `LookupFormByID = 0x004F9620`, which is the
+  GECK's address (`#elif EDITOR`); in the game it is 0x80 bytes into
+  `ConstructibleObjectOperations::LoadFormReferences`. It corrupted memory and an AI task
+  thread crashed after loading the owner's new save (simulation off: no crash; weapon logic
+  without the lookup: no crash). Now the form map is read directly, as JIP does. CLAUDE.md
+  rule: check every called address against the decomp; prefer reading data over calling.
+- **No sway with the menu open:** the menu's own BeginScene (at present) took the frame's
+  "first BeginScene" and applied the swing after rendering. The frame boundary now moves after
+  the menu draws; the physics self-test checks the swing with the menu open and closed.
+- **Gun a bit too jiggly:** 2.8 Hz, damping 0.3, 7° (was 2.0 Hz, 0.15, 10°).
+- **Breasts forward and slightly larger:** regions can place their shape along the parent
+  bone's axes (default), so breast.L/R share forward (+Y of Spine2) although their own axes
+  are rotated and mirrored. Default centre 2 units forward, radius 6 (was 5.5 at the origin).
+- Tests: `load quicksave` picks up the owner's newest save (overwritten in play).

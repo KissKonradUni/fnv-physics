@@ -1,0 +1,10 @@
+# Bones, rotations and skins of the loaded actors (third person).
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+wait 1500
+actors
+quit

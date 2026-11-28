@@ -18,6 +18,11 @@ checkweapon
 weaponswing off
 wait 500
 menu walk
+# with the menu open too: its own BeginScene must not take the frame's swing (owner's bug)
+weaponswing 20
+wait 300
+checkweapon
+weaponswing off
 debugview on
 wait 500
 shot debug

@@ -21,6 +21,7 @@ struct Bone {
   uintptr_t node = 0;  // 0: missing
   std::string parent;
   scene::Vec3 local, world;
+  Mat3 localRotate;
   std::vector<std::string> children;  // "name (class)"
 };
 

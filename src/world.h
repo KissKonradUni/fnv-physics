@@ -19,7 +19,10 @@ enum class Sex : uint8_t { kAny, kFemale, kMale };
 
 struct RegionDef {
   std::string name;
-  std::string bone;  // the region's anchor: its centre and axes are in this bone's frame
+  std::string bone;  // the region's anchor: the shape moves with this bone
+  // The shape's centre and rotation are given along the parent bone's axes (still relative to
+  // this bone's origin). Mirrored bones such as breast.L/R then share "forward".
+  bool parentAxes = true;
   soft::Shape shape;
   soft::Dynamics dynamics;
 };
@@ -33,6 +36,8 @@ struct GroupDef {
 
 struct WeaponDef {
   bool enabled = true;
+  bool melee = false;        // melee and unarmed weapons (they spin about their grip)
+  bool thrown = false;       // grenades, mines and thrown weapons
   Vec3 tip{0, 25, 0};        // the swinging end, in the weapon model's frame (units)
   float maxAngleDegrees = 10;
   soft::Dynamics dynamics;
@@ -61,6 +66,7 @@ void ProfileChanged();
 struct RegionState {
   int group = -1, region = -1;  // indices into the profile
   uintptr_t bone = 0;           // 0: the skeleton has no such bone
+  Mat3 axes;                    // parent axes in the bone's frame (identity: bone axes)
   Transform boneWorld;          // this frame
   Vec3 restWorld;               // the region's rigid centre this frame
   Vec3 localOffset;             // in the bone's frame: what deforms meshes
@@ -70,6 +76,9 @@ struct RegionState {
 
 struct WeaponState {
   uintptr_t bone = 0, node = 0;  // `Weapon` bone; its first child, the weapon model (held)
+  uintptr_t checkedNode = 0;     // the model whose weapon type was looked up
+  bool allowed = false;          // its type may swing (WeaponDef filters)
+  std::string label;             // what the menu shows: weapon form and type
   Mat3 restRotation;             // the local rotation the game gives the model this frame
   Mat3 swing;                    // simulated at the main loop, applied after the game's update
   Mat3 written;                  // the local rotation written this frame

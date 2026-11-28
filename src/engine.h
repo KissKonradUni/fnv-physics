@@ -118,6 +118,29 @@ enum Type : uint8_t {
 };
 }  // namespace form
 
+// The engine's form map (NiTPointerMap<uint32, TESForm*>*): bucket count at +0x04, buckets at
+// +0x08; a bucket chains items {next +0x00, key +0x04, form +0x08}. Read as JIP's
+// LookupFormByRefID does (jip_core.cpp), without calling into the engine.
+// Not xNVSE's `LookupFormByID = 0x004F9620`: that constant is the GECK's (#elif EDITOR); in
+// the game it falls inside ConstructibleObjectOperations::LoadFormReferences, and calling it
+// corrupted memory (crash in an AI task thread, 2026-11-28).
+inline constexpr uintptr_t kFormMap = 0x011C54C0;
+namespace formMap {
+inline constexpr uintptr_t kBucketCount = 0x04, kBuckets = 0x08;
+inline constexpr uintptr_t kItemNext = 0x00, kItemKey = 0x04, kItemForm = 0x08;
+}  // namespace formMap
+
+namespace weapon {  // TESObjectWEAP (JIP GameForms.h)
+inline constexpr uint8_t kFormType = 0x28;
+inline constexpr uintptr_t kWeaponType = 0xF4;  // uint8 EWeaponType
+enum Type : uint8_t {
+  kHandToHandMelee = 0, kOneHandMelee = 1, kTwoHandMelee = 2,  // melee and unarmed
+  kOneHandPistol = 3, kOneHandPistolEnergy = 4, kTwoHandRifle = 5, kTwoHandAutomatic = 6,
+  kTwoHandRifleEnergy = 7, kTwoHandHandle = 8, kTwoHandLauncher = 9,
+  kOneHandGrenade = 10, kOneHandMine = 11, kOneHandLunchboxMine = 12, kOneHandThrown = 13,
+};
+}  // namespace weapon
+
 namespace actorBase {  // TESActorBase (JIP GameForms.h)
 inline constexpr uintptr_t kFlags = 0x34;      // TESActorBaseData::flags (+0x30 + 0x04)
 inline constexpr uint32_t kFlagFemale = 1;

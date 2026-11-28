@@ -32,9 +32,10 @@ void OnMessage(NVSEMessagingInterface::Message* message) {
     case NVSEMessagingInterface::kMessage_OnFramePresent: {
       const bool loading = message->data && *static_cast<const int*>(message->data) != 0;
       phys::g_frame = phys::g_frame + 1;
-      phys::world::FrameEnd();
       if (g_selftest) phys::census::OnPresent();
       phys::overlay::OnPresent(loading);
+      // after the overlay: its own BeginScene must not count as the next frame's first
+      phys::world::FrameEnd();
       // after the menu is drawn, so a self-test screenshot shows it
       if (g_selftest) phys::selftest::Present(loading);
       break;

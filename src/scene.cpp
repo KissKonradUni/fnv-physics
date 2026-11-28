@@ -178,6 +178,38 @@ int PropagateWorld(uintptr_t object, int maxObjects) {
   return written;
 }
 
+uintptr_t LookupForm(uint32_t formId) {
+  namespace map = engine::formMap;
+  const uintptr_t formMap = Get<uintptr_t>(engine::kFormMap);
+  const uint32_t buckets = formMap ? Get<uint32_t>(formMap + map::kBucketCount) : 0;
+  if (!buckets) return 0;
+  uintptr_t item = Get<uintptr_t>(Get<uintptr_t>(formMap + map::kBuckets) +
+                                  (formId % buckets) * sizeof(uintptr_t));
+  constexpr int kMaxChain = 4096;  // a longer chain means a broken pointer
+  for (int i = 0; item && i < kMaxChain; ++i) {
+    if (Get<uint32_t>(item + map::kItemKey) == formId) return Get<uintptr_t>(item + map::kItemForm);
+    item = Get<uintptr_t>(item + map::kItemNext);
+  }
+  return 0;
+}
+
+uint32_t FormIdInName(const std::string& name) {
+  const size_t open = name.rfind('('), close = name.rfind(')');
+  constexpr size_t kDigits = 8;
+  if (open == std::string::npos || close != open + kDigits + 1) return 0;
+  uint32_t id = 0;
+  for (size_t i = open + 1; i < close; ++i) {
+    const char c = name[i];
+    const int digit = c >= '0' && c <= '9' ? c - '0'
+                      : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                      : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                             : -1;
+    if (digit < 0) return 0;
+    id = id << 4 | uint32_t(digit);
+  }
+  return id;
+}
+
 bool IsWeaponOut(uintptr_t actor) {
   const uintptr_t process = Get<uintptr_t>(actor + engine::refr::kBaseProcess);
   if (!process) return false;

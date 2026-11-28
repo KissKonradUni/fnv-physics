@@ -60,6 +60,11 @@ void Release(uintptr_t object);
 // not refreshed. Returns the number of objects written.
 int PropagateWorld(uintptr_t object, int maxObjects = 256);
 
+// The form with this id, or 0.
+uintptr_t LookupForm(uint32_t formId);
+// The form id in a node name such as "Weapon WeapPreordCaravanShotgun (001735E3)", or 0.
+uint32_t FormIdInName(const std::string& name);
+
 // BaseProcess::IsWeaponOut of an actor reference (false when it has no process).
 bool IsWeaponOut(uintptr_t actor);
 
