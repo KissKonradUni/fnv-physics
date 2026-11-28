@@ -35,6 +35,11 @@ against the decomp; no mod code is copied.
   `0x00E69410`) at about 0.25 s, after plugin load; it creates the device with the plain
   interface. All 467 vertex shaders exist by the main menu. Census: docs/shader-census.md.
 
+- **2026-11-28, M4:** every skinned vertex shader (129) is patched and DXVK accepts all of them;
+  caps 6 to 8 ellipsoids. No foreign write into c201+ was seen. On the Strip save: 14
+  simulated actors, 227 skinned meshes, about 200 deformed draws and 114 constant uploads per
+  frame, about 60 µs of simulation per frame.
+
 ## Patched
 
 | Site | What | When | Other mods |
@@ -43,7 +48,8 @@ against the decomp; no mod code is copied.
 | FalloutNV.exe import `kernel32!WritePrivateProfileStringA` | drops the game's INI writes | self-test runs only | same |
 | FalloutNV.exe import `kernel32!GetProcAddress` | returns our wrappers for `Direct3DCreate9` / `Direct3DCreate9Ex` from d3d9.dll; everything else passes | always, from plugin load | no source in `external/` patches this slot. NVTF's flip-model hook wraps the call to `0x00E69410` and still works through it |
 | `IDirect3D9` vtable slot 16 `CreateDevice` (20 `CreateDeviceEx`) | patches the created device | always | DXVK's tables; chained |
-| `IDirect3DDevice9` vtable slots 81, 82, 91, 92 (DrawPrimitive, DrawIndexedPrimitive, CreateVertexShader, SetVertexShader) | census now, shader patch and per-draw constants from M4 | always (listener only in self-test runs during M1) | chained |
+| `IDirect3DDevice9` vtable slots 81, 82, 91, 92 (DrawPrimitive, DrawIndexedPrimitive, CreateVertexShader, SetVertexShader) | M4: skinned vertex shaders patched at creation; the bound shader tracked (and swapped for its original with the menu's "Original shaders"); per-draw ellipsoid constants | always (census listeners only in self-test runs) | chained. Shader Loader calls the device's CreateVertexShader after its own `0xBE0FE0` jump, so its loose shaders are patched too; no source in `external/` patches these slots |
+| `IDirect3DDevice9` vtable slot 94 (SetVertexShaderConstantF) | M4: notices writes by anyone else into c201+ (our range), so our cached upload is redone | always | chained; no source in `external/` patches this slot (audit 2026-11-28: JIP, Stewie's Tweaks, NVTF, Shader Loader, xNVSE, UIO, LOD flicker fix, terrain) |
 
 ## Do not touch
 

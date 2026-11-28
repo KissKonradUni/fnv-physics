@@ -29,6 +29,11 @@
 //                       constants; `records`: fail without draws that got ellipsoids, `none`:
 //                       fail with any
 //   upload on|off       per-draw ellipsoid constants (off: every draw gets zeros)
+//   originals on|off    bind every patched shader's unpatched original instead
+//   sameshot <a> <b> <pixels> <delta>
+//                       fail unless shots a and b of this run differ in at most that many
+//                       pixels, by at most delta per channel
+//   diffshot <a> <b> <pixels>  fail unless more than that many pixels differ
 //   frametime <ms>      log present-to-present times over that window (mean, median, p99)
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.

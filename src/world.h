@@ -147,6 +147,9 @@ void Update();
 // holstered weapon's local transform, which it does every frame), so the swing goes on top
 // here and the weapon's world transforms are recomputed before anything is drawn.
 void AfterGameUpdate();
+// The main camera's world-to-clip rows as they were at the frame's first BeginScene, before
+// the first-person model is drawn with its own field of view (for the debug view).
+bool FrameCamera(float rows[3][4]);
 // kMessage_OnFramePresent: the next BeginScene starts a new frame.
 void FrameEnd();
 // Loads, exits: restores every weapon node and releases every held object.

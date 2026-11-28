@@ -90,26 +90,28 @@ A vertex shader is patched when it declares `BLENDINDICES` or `BLENDWEIGHT` inpu
 range, and stays within the instruction-slot limit after patching. Otherwise it is created
 unchanged and counted.
 
-The patch reads the bind-pose position `v_pos` once into a free temporary, displaces it,
-and redirects every later read of `v_pos` to that temporary. The rest of the shader
-(skinning, projection, fog, the shadow-map variants) runs unchanged, so everything
-downstream is consistent. Per ellipsoid, in mesh (bind) space:
+The patch copies the bind-pose position `v_pos` into a free temporary right after the
+declarations, displaces the copy, and redirects every later read of `v_pos` to it. The rest of
+the shader (skinning, projection, fog, the shadow-map variants) runs unchanged, so everything
+downstream is consistent. Per ellipsoid, in mesh (bind) space, with every weight taken at the
+undisplaced `v_pos` so overlapping ellipsoids add up independently of their order:
 
 ```
-u      = M · (p, 1)                  3 × dp4: unit-ellipsoid coordinates (3×4 affine, 3 registers)
+u      = M · (v_pos, 1)              3 × dp4: unit-ellipsoid coordinates (3×4 affine, 3 registers)
 t      = max(1 − u·u, 0)             1 at the origin, 0 on the surface and outside
 w      = t ^ D.w                     falloff exponent (> 0): 1 is soft, higher is tighter
 p.xyz += D.xyz · w                   D.xyz = strength · displacement in mesh space (1 register)
 ```
 
-So the influence is a falloff from the ellipsoid's origin with a strength and an exponent.
-That is about 9 instructions (12 slots, `pow` takes 3) and 4 constant registers per
-ellipsoid, plus one register of constants (0, 1). Each instruction reads at most one constant register (the
-conservative `vs_2_0` rule), and no `_sat` modifier is used. With zero constants the
-result is exactly `v_pos`, so a patched shader drawing something we do not deform is
-unchanged. M1 measured the budget (docs/shader-census.md): all 129 skinned shaders are `vs_2_0`
-without flow control, the constants start at **c200**, and the patch is straight-line code
-with a per-shader ellipsoid cap of `min(room, 8)` (room is 5 to 18).
+That is 8 instructions (10 slots, `pow` takes 3) and 4 constant registers per ellipsoid, from
+c201. `c200 = (0, 1, 0, 0)` is the patch's own `def`, so it is never uploaded. Each instruction
+reads at most one constant register (the conservative `vs_2_0` rule), and no `_sat` modifier
+is used. With zero constants the result is exactly `v_pos`, so a patched shader drawing
+something we do not deform is unchanged (native tests: bit-identical; in game: the same as the
+unpatched originals within the frame-to-frame noise). M1 measured the budget
+(docs/shader-census.md); in game every one of the 129 skinned shaders is patched, with caps of
+6 to 8 ellipsoids (`min(room, 8)`). Each patched shader's original is kept and can be bound
+instead (menu: "Original shaders") for comparisons.
 
 Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same
 falloff gradient can rotate them later.
@@ -308,9 +310,12 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
   *Accept:*
   - with every ellipsoid off, self-test pictures match a run without the mod;
   - frame time delta measured and recorded.
-- **M5 Config and editor.** JSON round trip, full ellipsoid editor, the default profile for
-  the installed skeleton.
-- **Later:** normal correction (if visible), collisions (arm/thigh capsules), SIMD step,
+- **M5 Config and editor.** JSON round trip, full ellipsoid editor (add, remove, duplicate,
+  bone picker, seed from bone, copy to the other side), signed inflate/deflate per ellipsoid
+  (radial from its centre, static, the simulation adds on top), shape-only ellipsoids, the
+  default profile for the installed skeleton (owner's tuning).
+- **Later:** normal correction (if visible), collisions (arm/thigh capsules; perhaps not
+  needed, owner 2026-11-28), SIMD step,
   fancy UI, longer chains (tails), per-NPC overrides, more skeleton profiles.
 
 ## 10. Open points

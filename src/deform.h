@@ -30,6 +30,9 @@ void ClearRecords();
 
 struct Settings {
   bool upload = true;   // false: every draw gets zeros (the patched shaders stay in place)
+  // Bind each patched shader's unpatched original instead (created on first use): the game
+  // exactly as without the patch, for A/B comparisons and the identity self-test.
+  bool originals = false;
 };
 Settings& ActiveSettings();
 // Patching happens at shader creation, before the menu exists: FNV_PHYSICS_PATCH=0 creates
@@ -44,14 +47,16 @@ struct Stats {
   // the last complete frame
   uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, foreignWrites = 0;
   uint32_t records = 0, ellipsoids = 0;
+  uint32_t originalsBound = 0;  // SetVertexShader calls given the unpatched original
 };
 const Stats& LastStats();
 void FrameEnd();  // kMessage_OnFramePresent: rolls the per-frame counters
 
 // d3d9hook listener callbacks
 int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out);
-void OnShaderCreated(IDirect3DVertexShader9* shader, int ellipsoids);
-void OnShaderSet(IDirect3DVertexShader9* shader);
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids);
+void OnPatchRefused();
+IDirect3DVertexShader9* OnShaderSet(IDirect3DDevice9* device, IDirect3DVertexShader9* shader);
 void BeforeDraw(IDirect3DDevice9* device);
 void OnConstantsSet(uint32_t start, uint32_t count);
 void AfterReset();

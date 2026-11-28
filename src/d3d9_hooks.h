@@ -20,12 +20,16 @@ struct Listener {
   // return its ellipsoid cap (> 0). If the device refuses the replacement, the original is
   // created instead (and shaderCreated reports 0).
   int (*patchShader)(const uint32_t* tokens, std::vector<uint32_t>& out) = nullptr;
+  // The device refused a patched stream (the original is created instead).
+  void (*patchRefused)() = nullptr;
   // After a vertex shader was created successfully; `tokens` is the bytecode the game passed,
   // `ellipsoids` the cap of the patched stream the device got (0: unpatched).
   void (*shaderCreated)(IDirect3DVertexShader9* shader, const uint32_t* tokens,
                         int ellipsoids) = nullptr;
-  // Before the call reaches the device (the pointer may be null).
-  void (*shaderSet)(IDirect3DVertexShader9* shader) = nullptr;
+  // Before the call reaches the device (the pointer may be null); returns the shader to bind
+  // instead (the same one to change nothing).
+  IDirect3DVertexShader9* (*shaderSet)(IDirect3DDevice9* device,
+                                       IDirect3DVertexShader9* shader) = nullptr;
   // Before DrawPrimitive / DrawIndexedPrimitive reaches the device.
   void (*beforeDraw)(IDirect3DDevice9* device, uint32_t primitives) = nullptr;
   // Someone (the engine, another mod) set vertex shader float constants; ours (through
@@ -47,6 +51,10 @@ IDirect3DDevice9* Device();
 
 // SetVertexShaderConstantF straight to the device's original method (not reported to
 // constantsSet). For the per-draw ellipsoid constants.
+// CreateVertexShader straight to the device's original method: no patch, not reported.
+long CreateUnpatchedVertexShader(IDirect3DDevice9* device, const uint32_t* tokens,
+                                 IDirect3DVertexShader9** shader);
+
 long SetVertexConstants(IDirect3DDevice9* device, uint32_t start, const float* data,
                         uint32_t count);
 

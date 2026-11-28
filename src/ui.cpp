@@ -5,6 +5,8 @@
 #include <cstdio>
 
 #include "src/actors.h"
+#include "src/deform.h"
+#include "src/world.h"
 
 namespace phys::ui {
 namespace {
@@ -195,10 +197,33 @@ void StatusTab(const Status& status) {
   if (ImGui::IsItemDeactivatedAfterEdit()) g_userScale = pending;
   ImGui::SameLine();
   if (ImGui::SmallButton("Reset")) pending = g_userScale = 1.0f;
-  ImGui::Spacing();
-  ImGui::TextWrapped(
-      "Regions simulate and show in the debug view; meshes do not deform yet (that is the GPU "
-      "patch, next milestone). Holstered weapons sway.");
+  ImGui::SeparatorText("Deformation");
+  deform::Settings& settings = deform::ActiveSettings();
+  ImGui::Checkbox("Deform meshes", &settings.upload);
+  ImGui::SetItemTooltip("Off: every mesh is drawn rigid (the patched shaders get zeros).");
+  ImGui::SameLine();
+  ImGui::Checkbox("Original shaders", &settings.originals);
+  ImGui::SetItemTooltip("Draw with the game's unpatched shaders, to compare.");
+  const deform::Stats& stats = deform::LastStats();
+  const world::Stats& simulation = world::LastStats();
+  const int patched = stats.outcomes[int(patch::Outcome::kPatched)];
+  int skipped = 0;
+  for (patch::Outcome outcome : {patch::Outcome::kNoPosition, patch::Outcome::kRelativeInput,
+                                 patch::Outcome::kTemps, patch::Outcome::kSlots,
+                                 patch::Outcome::kConstants})
+    skipped += stats.outcomes[int(outcome)];
+  line("Shader patch", deform::PatchingEnabled() && patched > 0 && !stats.refused, "on", "off");
+  ImGui::SameLine();
+  ImGui::TextColored(kTextDim, "%d skinned shaders patched (%d to %d ellipsoids), %d skipped, %d refused",
+                     patched, stats.lowestCap, stats.highestCap, skipped, stats.refused);
+  ImGui::TextColored(kTextDim, "Last frame");
+  ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
+  ImGui::Text("%u patched draws, %u deformed, %u uploads", stats.patchedDraws, stats.recordDraws,
+              stats.uploads);
+  ImGui::TextColored(kTextDim, "Simulation");
+  ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
+  ImGui::Text("%d actors, %d regions, %d of %d meshes deformed, %.0f us", simulation.actors,
+              simulation.regions, simulation.records, simulation.meshes, simulation.cpuMicroseconds);
   HelpMarker("DESIGN.md in the repository has the plan and the milestones.");
 }
 

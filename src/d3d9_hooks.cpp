@@ -111,6 +111,7 @@ HRESULT STDMETHODCALLTYPE CreateVertexShaderHook(IDirect3DDevice9* self, const D
           PHYS_LOG("d3d9: patched vertex shader refused (%08lX); created unpatched",
                    static_cast<unsigned long>(result));
         ellipsoids = 0;
+        if (g_listener.patchRefused) g_listener.patchRefused();
       }
     }
   }
@@ -128,7 +129,7 @@ HRESULT STDMETHODCALLTYPE SetVertexShaderConstantFHook(IDirect3DDevice9* self, U
 
 HRESULT STDMETHODCALLTYPE SetVertexShaderHook(IDirect3DDevice9* self,
                                               IDirect3DVertexShader9* shader) {
-  if (g_listener.shaderSet) g_listener.shaderSet(shader);
+  if (g_listener.shaderSet) shader = g_listener.shaderSet(self, shader);
   return g_deviceTables.Of(self)->setVertexShader(self, shader);
 }
 
@@ -261,6 +262,13 @@ bool Install(const Listener& listener) {
 }
 
 IDirect3DDevice9* Device() { return g_device; }
+
+long CreateUnpatchedVertexShader(IDirect3DDevice9* device, const uint32_t* tokens,
+                                 IDirect3DVertexShader9** shader) {
+  const DeviceOriginals* originals = device ? g_deviceTables.Of(device) : nullptr;
+  if (!originals || !originals->createVertexShader) return E_FAIL;
+  return originals->createVertexShader(device, reinterpret_cast<const DWORD*>(tokens), shader);
+}
 
 long SetVertexConstants(IDirect3DDevice9* device, uint32_t start, const float* data,
                         uint32_t count) {

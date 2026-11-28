@@ -180,7 +180,9 @@ void PhysicsTab() {
         ImGui::TextDisabled("[%s: no bone]", def.bone.c_str());
         continue;
       }
-      ImGui::TextDisabled("[%s %.2f]", def.name.c_str(), Length(region.localOffset));
+      // offset (units) and the target's acceleration (units/s²): what drives the region
+      ImGui::TextDisabled("[%s %.2f, %.0f/s²]", def.name.c_str(), Length(region.localOffset),
+                          Length(region.lastStep.targetAcceleration));
     }
     if (actor.weapon.swinging) {
       ImGui::SameLine();
@@ -196,7 +198,9 @@ void PhysicsTab() {
 void DrawDebugView() {
   if (!g_debugView) return;
   float rows[3][4];
-  if (!scene::CameraRows(rows)) return;
+  // the world camera as the frame started: at present, in first person, the engine has already
+  // set it up for the first-person model's own field of view
+  if (!world::FrameCamera(rows)) return;
   ImDrawList* list = ImGui::GetBackgroundDrawList();
   const world::Profile& profile = world::ActiveProfile();
   for (const world::ActorState& actor : world::Actors()) {

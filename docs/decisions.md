@@ -247,3 +247,46 @@ docs/shader-census.md has the numbers.
   caps 6 to 8, 112 shader-model-1 shaders left alone; 14 records on the player's and Veronica's
   torso, body and armor meshes; 46 uploads per frame; 6.94 ms mean frame time headless
   (no unpatched baseline yet).
+
+## 2026-11-28 — Owner's first play of M4, and the next features
+
+- **It works and looks good in play; performance is fine on the Strip.** The owner keeps the
+  effect subtle (the existing geometry limits what looks right). Collisions may not be needed:
+  the current regions work without them. They stay on the "later" list, not planned.
+- **Defaults from the owner's tuning** (menu screenshots; nothing was saved, the config file is
+  M5). Breasts: centre 2 forward, radius 8, falloff 1.5, 3.5 Hz, damping 0.2, limit 1.5, no
+  gravity. Buttocks: radius 8, falloff 1.5, 2.8 Hz, damping 0.3, gravity 0.3, limit 1. The two
+  sides had drifted apart by accident (falloff 1.0, gravity 0.29); the owner confirmed 1.5 and
+  0.3 for both.
+- **The full editor is planned (M5):** add, remove and duplicate groups and ellipsoids anywhere,
+  a bone picker from the selected actor's skeleton, seed from bone, save / revert / reset.
+  Decided for it (owner, or the recommended default where the owner did not object):
+  - **Inflate / deflate:** one signed amount per ellipsoid, radial from its centre:
+    `p += (p − c) · amount · w`, with the same falloff weight. Static (not simulated); the
+    simulated displacement adds on top. About 3 more shader slots and 1 more constant register
+    per ellipsoid. Rejected: along the vertex normal (shadow shaders often have no normal, so
+    shadows would not match); per-axis amounts (3× the shader cost) for now.
+  - **Shape-only ellipsoids:** a "Simulate" switch per ellipsoid; off means inflate/deflate only.
+  - **Copy to other side** for left/right pairs (mirrors centre and rotation).
+  - Profiles per skeleton only; per-NPC overrides later. Placement by numbers with the selected
+    ellipsoid highlighted in the debug view; dragging in 3D later.
+- **Order:** finish M4's checks, the debug-view camera fix (spheres misaligned in first person,
+  deformation unaffected) and a live acceleration readout (dancers on the Strip barely move:
+  probably the subtle limits, to be measured), then M5 config, then the editor with inflate.
+
+## 2026-11-28 — M4 done
+
+- **Identity in game:** patched shaders with zero constants draw what the unpatched originals
+  draw (tests/selftest/identity.txt: the world frozen with `sgtm 0`, shots in alternating
+  modes; the difference stays at the frame-to-frame noise, at most a few dozen pixels by one
+  level, while the kicked regions change about 7000 pixels). The owner then asked to stop
+  pixel-exact checks: it looks right in play. The script stays for regressions.
+- **Original shaders on demand:** each patched shader's bytecode is kept and its unpatched
+  original created on first use, bound instead when the menu's "Original shaders" is on.
+- **Frame time:** the headless run is capped at 144 fps (6.95 ms either way), so it shows no
+  cost; the owner finds performance fine on the Strip. No unpatched baseline was taken.
+- **Debug view in first person:** it projected with the camera as it is at frame present,
+  which the engine has by then set up for the first-person model's field of view. The camera
+  is now taken at the frame's first BeginScene.
+- **Dancers:** the Live list shows each region's offset and its target's acceleration, so an
+  animation that drives (or fails to drive) a region can be seen in play.

@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
 
 #include "src/d3d9_hooks.h"
 #include "src/engine.h"
 #include "src/log.h"
 #include "src/scene.h"
+#include "src/sm3.h"
 
 namespace phys::deform {
 namespace {
@@ -63,6 +65,16 @@ const bool g_patching = [] {
 }();
 
 Settings g_settings;
+
+// Patched shader -> its original bytecode and, once needed, the unpatched shader. Kept for the
+// whole run (the game never says when it releases a shader; a refresh leaks a few small ones).
+struct Original {
+  std::vector<uint32_t> tokens;
+  IDirect3DVertexShader9* shader = nullptr;
+  bool failed = false;
+};
+std::mutex g_originalsLock;
+std::unordered_map<IDirect3DVertexShader9*, Original> g_originals;
 std::mutex g_statsLock;  // creation counters may be bumped from loader threads
 Stats g_stats, g_frameStats;
 
@@ -132,6 +144,8 @@ void FrameEnd() {
   g_stats.foreignWrites = g_frameStats.foreignWrites;
   g_stats.records = g_frameStats.records;
   g_stats.ellipsoids = g_frameStats.ellipsoids;
+  g_stats.originalsBound = g_frameStats.originalsBound;
+  g_frameStats.originalsBound = 0;
   g_frameStats.patchedDraws = g_frameStats.recordDraws = g_frameStats.uploads = 0;
   g_frameStats.foreignWrites = 0;
 }
@@ -156,11 +170,19 @@ int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out) {
   return result.ellipsoids;
 }
 
-void OnShaderCreated(IDirect3DVertexShader9* shader, int ellipsoids) {
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids) {
   if (!Insert(reinterpret_cast<uintptr_t>(shader), ellipsoids)) {
     static bool logged = false;
     if (!logged) PHYS_LOG("deform: shader table full; later shaders may be patched without constants");
     logged = true;
+  }
+  if (ellipsoids > 0) {
+    const size_t length = sm3::StreamLength(tokens);
+    std::lock_guard guard(g_originalsLock);
+    Original& original = g_originals[shader];  // a reused address replaces the old entry
+    original.tokens.assign(tokens, tokens + length);
+    original.shader = nullptr;
+    original.failed = false;
   }
   std::lock_guard guard(g_statsLock);
   if (ellipsoids > 0) {
@@ -169,8 +191,22 @@ void OnShaderCreated(IDirect3DVertexShader9* shader, int ellipsoids) {
   }
 }
 
-void OnShaderSet(IDirect3DVertexShader9* shader) {
+IDirect3DVertexShader9* OnShaderSet(IDirect3DDevice9* device, IDirect3DVertexShader9* shader) {
   g_currentCap = shader ? CapOf(reinterpret_cast<uintptr_t>(shader)) : 0;
+  if (!g_settings.originals || g_currentCap <= 0) return shader;
+  std::lock_guard guard(g_originalsLock);
+  const auto found = g_originals.find(shader);
+  if (found == g_originals.end() || found->second.failed) return shader;
+  Original& original = found->second;
+  if (!original.shader &&
+      FAILED(d3d9hook::CreateUnpatchedVertexShader(device, original.tokens.data(), &original.shader))) {
+    original.failed = true;
+    original.shader = nullptr;
+    return shader;
+  }
+  g_currentCap = 0;  // the original reads none of our constants
+  ++g_frameStats.originalsBound;
+  return original.shader;
 }
 
 void BeforeDraw(IDirect3DDevice9* device) {
@@ -210,6 +246,11 @@ void OnConstantsSet(uint32_t start, uint32_t count) {
 }
 
 void AfterReset() { g_uploaded.known = false; }
+
+void OnPatchRefused() {
+  std::lock_guard guard(g_statsLock);
+  ++g_stats.refused;
+}
 
 void OnShaderRefresh() { PHYS_LOG("deform: Shader Loader refreshed its shaders"); }
 

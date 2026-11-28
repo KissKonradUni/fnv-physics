@@ -27,12 +27,12 @@ constexpr uint32_t kShaderLoaderRefresh = 0;
 
 // d3d9hook callbacks: the deformation always, the M1 census in self-test runs.
 void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids) {
-  phys::deform::OnShaderCreated(shader, ellipsoids);
+  phys::deform::OnShaderCreated(shader, tokens, ellipsoids);
   if (g_selftest) phys::census::OnShaderCreated(shader, tokens, ellipsoids);
 }
-void OnShaderSet(IDirect3DVertexShader9* shader) {
-  phys::deform::OnShaderSet(shader);
+IDirect3DVertexShader9* OnShaderSet(IDirect3DDevice9* device, IDirect3DVertexShader9* shader) {
   if (g_selftest) phys::census::OnShaderSet(shader);
+  return phys::deform::OnShaderSet(device, shader);
 }
 void BeforeDraw(IDirect3DDevice9* device, uint32_t primitives) {
   phys::deform::BeforeDraw(device);
@@ -124,6 +124,7 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
   // Before the renderer starts: device creation must be seen to patch every shader (M1).
   phys::d3d9hook::Listener listener;
   listener.patchShader = &phys::deform::PatchShader;
+  listener.patchRefused = &phys::deform::OnPatchRefused;
   listener.shaderCreated = &OnShaderCreated;
   listener.shaderSet = &OnShaderSet;
   listener.beforeDraw = &BeforeDraw;

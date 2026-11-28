@@ -6,7 +6,9 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -240,6 +242,51 @@ void StartCommand(const std::string& line) {
       return Fail("expected draws with ellipsoid records");
     if (arg == "none" && d.recordDraws) return Fail("expected no draws with ellipsoid records");
     Done(std::to_string(patched) + " patched, " + std::to_string(d.recordDraws) + " record draws");
+  } else if (verb == "sameshot" || verb == "diffshot") {
+    // two shots of this run (32-bit BMPs from SaveBackBuffer): sameshot fails on any differing
+    // pixel, diffshot when none differs
+    // arguments: shot a, shot b, then a pixel count and (sameshot) a channel delta
+    char nameA[64] = {}, nameB[64] = {};
+    unsigned long pixels = 0, delta = 0;
+    if (std::sscanf(arg.c_str(), "%63s %63s %lu %lu", nameA, nameB, &pixels, &delta) < 3)
+      return Fail("usage: sameshot <a> <b> <pixels> <delta> / diffshot <a> <b> <pixels>");
+    std::string a, b;
+    if (!ReadFile(g_out + "\\shots\\" + nameA + ".bmp", a) ||
+        !ReadFile(g_out + "\\shots\\" + nameB + ".bmp", b))
+      return Fail("cannot read the shots");
+    constexpr size_t kPixelOffset = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    constexpr size_t kPixelBytes = 4;
+    if (a.size() != b.size() || a.size() < kPixelOffset) return Fail("the shots differ in size");
+    BITMAPINFOHEADER header;
+    std::memcpy(&header, a.data() + sizeof(BITMAPFILEHEADER), sizeof header);
+    const long width = std::max(header.biWidth, 1L);
+    size_t differing = 0;
+    int largest = 0;
+    long left = LONG_MAX, top = LONG_MAX, right = -1, bottom = -1;
+    for (size_t i = kPixelOffset; i + kPixelBytes <= a.size(); i += kPixelBytes) {
+      bool differs = false;
+      for (size_t k = 0; k < kPixelBytes; ++k) {
+        const int change = std::abs(int(uint8_t(a[i + k])) - int(uint8_t(b[i + k])));
+        largest = std::max(largest, change);
+        differs |= change != 0;
+      }
+      if (!differs) continue;
+      ++differing;
+      const long index = long((i - kPixelOffset) / kPixelBytes), x = index % width, y = index / width;
+      left = std::min(left, x), right = std::max(right, x), top = std::min(top, y), bottom = std::max(bottom, y);
+    }
+    std::string detail = std::to_string(differing) + " pixels differ, largest channel delta " +
+                         std::to_string(largest);
+    if (differing)
+      detail += ", within x " + std::to_string(left) + ".." + std::to_string(right) + " y " +
+                std::to_string(top) + ".." + std::to_string(bottom);
+    PHYS_LOG("selftest: %s %s: %s", verb.c_str(), arg.c_str(), detail.c_str());
+    const bool same = differing <= pixels && largest <= int(delta);
+    if (verb == "sameshot" ? !same : differing <= pixels) return Fail(detail);
+    Done(detail);
+  } else if (verb == "originals") {
+    deform::ActiveSettings().originals = arg == "on";
+    Done();
   } else if (verb == "upload") {
     deform::ActiveSettings().upload = arg != "off";
     Done();

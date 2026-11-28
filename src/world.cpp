@@ -33,8 +33,8 @@ constexpr int kMaxAnchorDepth = 16;          // bone to skin-bone ancestor, at m
 constexpr float kNegligibleDisplacement = 1e-4f;  // units in mesh space: no upload below this
 constexpr float kMinFalloff = 0.05f;         // the shader's pow(0, e) needs e > 0
 
-// Defaults for the installed skeleton (Robert's NVCS-based). Placeholders until tuned in play:
-// gravity is off because the meshes are modelled in their resting, already sagging shape.
+// Defaults for the installed skeleton (Robert's NVCS-based), from the owner's tuning in play.
+// Breast gravity is off because the meshes are modelled in their resting, already sagging shape.
 Profile MakeDefaultProfile() {
   Profile profile;
   profile.skeleton = kDefaultSkeleton;
@@ -44,14 +44,14 @@ Profile MakeDefaultProfile() {
     RegionDef region;
     region.name = side[7] == 'L' ? "Left" : "Right";
     region.bone = side;
-    // owner, first try: forward a little (along Spine2's +Y) and slightly larger
+    // owner's tuning in play (2026-11-28, M4): forward along Spine2's +Y, subtle limits
     region.shape.centre = {0, 2.0f, 0};
-    region.shape.radii = {6.0f, 6.0f, 6.0f};
+    region.shape.radii = {8.0f, 8.0f, 8.0f};
     region.shape.falloff = 1.5f;
-    region.dynamics.frequency = 2.2f;
+    region.dynamics.frequency = 3.5f;
     region.dynamics.damping = 0.2f;
     region.dynamics.gravity = 0;
-    region.dynamics.limit = {2.5f, 2.5f, 2.5f};
+    region.dynamics.limit = {1.5f, 1.5f, 1.5f};
     breasts.regions.push_back(region);
   }
   GroupDef butt{"Buttocks", true, Sex::kFemale, {}};
@@ -59,12 +59,12 @@ Profile MakeDefaultProfile() {
     RegionDef region;
     region.name = side[6] == 'L' ? "Left" : "Right";
     region.bone = side;
-    region.shape.radii = {6.5f, 6.5f, 6.5f};
+    region.shape.radii = {8.0f, 8.0f, 8.0f};
     region.shape.falloff = 1.5f;
     region.dynamics.frequency = 2.8f;
     region.dynamics.damping = 0.3f;
-    region.dynamics.gravity = 0;
-    region.dynamics.limit = {2.0f, 2.0f, 2.0f};
+    region.dynamics.gravity = 0.3f;
+    region.dynamics.limit = {1.0f, 1.0f, 1.0f};
     butt.regions.push_back(region);
   }
   profile.groups = {breasts, butt};
@@ -99,6 +99,8 @@ Stats g_stats;
 uint32_t g_frame = 0;
 float g_forcedSwing = NAN;
 bool g_appliedThisFrame = false;
+float g_cameraRows[3][4] = {};
+bool g_cameraValid = false;
 DWORD g_mainThread = 0;          // the thread of xNVSE's main-loop message
 uint32_t g_beginScenes = 0;      // BeginScene calls this frame (diagnostics)
 
@@ -506,6 +508,7 @@ void AfterGameUpdate() {
   }
   if (g_appliedThisFrame) return;
   g_appliedThisFrame = true;
+  g_cameraValid = scene::CameraRows(g_cameraRows);
   // the engine's node update is only safe on the thread that runs the game's update
   if (thread != g_mainThread) return;
   for (ActorState& actor : g_actors) {
@@ -523,6 +526,12 @@ void AfterGameUpdate() {
     scene::SafeWrite(weapon.node + engine::av::kLocalRotate, &weapon.written, sizeof weapon.written);
     scene::PropagateWorld(weapon.node);
   }
+}
+
+bool FrameCamera(float rows[3][4]) {
+  if (!g_cameraValid) return scene::CameraRows(rows);
+  std::memcpy(rows, g_cameraRows, sizeof g_cameraRows);
+  return true;
 }
 
 void FrameEnd() {

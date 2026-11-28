@@ -1,0 +1,39 @@
+# M4 acceptance: with zero ellipsoid constants the patched shaders draw what the unpatched
+# originals draw. The world is frozen (sgtm 0, never restored: the engine divides by the old
+# multiplier when it changes, so the run quits frozen), then shots taken in alternating modes
+# are compared; the same-mode pairs give the noise floor (measured: up to 42 pixels, ±1 level;
+# a moved silhouette shows deltas of 60 and more).
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+wait 2000
+kick 250
+wait 60
+con sgtm 0
+wait 1000
+upload off
+wait 200
+shot zerosA
+originals on
+wait 200
+shot originalA
+originals off
+wait 200
+shot zerosB
+originals on
+wait 200
+shot originalB
+originals off
+sameshot zerosA zerosB 1000000 255
+sameshot originalA originalB 1000000 255
+sameshot zerosB originalA 500 2
+sameshot zerosB originalB 500 2
+upload on
+wait 200
+deform records
+shot deformed
+diffshot zerosB deformed 1000
+quit
