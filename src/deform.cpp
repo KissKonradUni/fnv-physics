@@ -160,6 +160,16 @@ int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out) {
   {
     std::lock_guard guard(g_statsLock);
     ++g_stats.outcomes[int(result.outcome)];
+    const sm3::Info info = sm3::Parse(tokens);
+    if (info.ok && info.vertex && info.Skinned()) {
+      g_stats.withNormal += info.Declares(sm3::kNormal);
+      g_stats.withTangent += info.Declares(sm3::kTangent);
+      g_stats.withBinormal += info.Declares(sm3::kBinormal);
+      const int temps = info.major >= 3 ? patch::kTemps30 : patch::kTemps20;
+      ++g_stats.freeTemps[std::clamp(temps - 1 - info.maxTemp, 0, 12)];
+      const int slots = int(info.major >= 3 ? patch::kSlots30 : patch::kSlots20) - int(info.slots);
+      if (g_stats.fewestFreeSlots < 0 || slots < g_stats.fewestFreeSlots) g_stats.fewestFreeSlots = slots;
+    }
   }
   if (result.outcome != patch::Outcome::kPatched) {
     // skinned shaders we leave alone are worth a line each; unskinned ones are the norm

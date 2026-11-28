@@ -26,7 +26,9 @@ constexpr const char* kArmBones[] = {"Clavicle", "UpperArm", "UpArm", "Forearm",
                                      "Hand", "Finger"};
 constexpr int kMaxHolsterDepth = 8;
 // GPU deformation records (DESIGN.md §5).
-constexpr uint32_t kMeshRescanFrames = 30;  // new armor shows undeformed for at most this long
+// Equipment changes are noticed through the root's children and grandchildren (a cheap
+// signature each frame); a full rescan every kMeshRescanFrames catches anything attached deeper.
+constexpr uint32_t kMeshRescanFrames = 120;
 constexpr int kMaxAnchorDepth = 16;          // bone to skin-bone ancestor, at most
 constexpr float kNegligibleDisplacement = 1e-4f;  // units in mesh space: no upload below this
 constexpr float kMinFalloff = 0.05f;         // the shader's pow(0, e) needs e > 0
@@ -52,6 +54,7 @@ uint32_t g_profileVersion = 1, g_boundVersion = 0;
 std::vector<ActorState> g_actors;
 Stats g_stats;
 uint32_t g_frame = 0;
+int g_rescans = 0;  // this frame
 float g_forcedSwing = NAN;
 bool g_appliedThisFrame = false;
 float g_cameraRows[3][4] = {};
@@ -252,6 +255,21 @@ bool Reaches(const MeshState& mesh, const Vec3& centre, float radius) {
   return false;
 }
 
+// A hash of the pointers of the root's children and grandchildren: changes when equipment is
+// attached or removed (the models hang there), without walking the whole tree.
+uint32_t SceneSignature(uintptr_t root) {
+  uint32_t hash = 2166136261u;  // FNV-1a 32 offset basis
+  auto mix = [&hash](uintptr_t value) {
+    hash = (hash ^ uint32_t(value)) * 16777619u;  // FNV-1a 32 prime
+  };
+  for (uintptr_t child : scene::Children(root)) {
+    mix(child);
+    if (scene::IsNode(child))
+      for (uintptr_t grandchild : scene::Children(child)) mix(grandchild);
+  }
+  return hash;
+}
+
 // Lists the actor's skinned geometries again (equipment changes) and rebinds them.
 void ScanMeshes(ActorState& actor) {
   std::vector<MeshState> meshes;
@@ -274,6 +292,7 @@ void ScanMeshes(ActorState& actor) {
   ReleaseMeshes(actor);  // the ones that are gone
   actor.meshes = std::move(meshes);
   actor.meshScanFrame = g_frame;
+  actor.sceneSignature = SceneSignature(actor.root);
 }
 
 // This frame's constants for each mesh of the actor that a moving region reaches.
@@ -429,8 +448,10 @@ ActorState* Track(const Candidate& candidate) {
     }
     Bind(actor);
     ScanMeshes(actor);
-  } else if (g_frame - actor.meshScanFrame >= kMeshRescanFrames) {
+  } else if (g_frame - actor.meshScanFrame >= kMeshRescanFrames ||
+             SceneSignature(actor.root) != actor.sceneSignature) {
     ScanMeshes(actor);
+    ++g_rescans;
   }
   return &actor;
 }
@@ -455,6 +476,7 @@ void Update() {
   QueryPerformanceCounter(&start);
   ++g_frame;
   Stats stats;
+  g_rescans = 0;
   const float gameSeconds = scene::Get<float>(engine::kSecondsPassed);
   stats.seconds = std::isfinite(gameSeconds) ? std::max(gameSeconds, 0.0f) * g_settings.timeScale : 0;
 
@@ -496,6 +518,7 @@ void Update() {
     g_boundVersion = g_profileVersion;
     deform::CommitRecords();
     deform::CountCulled(uint32_t(stats.culled));
+    stats.rescans = g_rescans;
   }
   // actors no longer simulated give everything back
   for (auto it = g_actors.begin(); it != g_actors.end();) {

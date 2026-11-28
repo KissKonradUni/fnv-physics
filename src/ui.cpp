@@ -7,6 +7,7 @@
 
 #include "src/actors.h"
 #include "src/deform.h"
+#include "src/scene.h"
 #include "src/store.h"
 #include "src/world.h"
 
@@ -139,6 +140,45 @@ void BoneCell(const actors::Actor& actor) {
                      "%d/%zu", found, actors::kBoneCount);
 }
 
+// The simulated actor's meshes: how many ellipsoids reach each this frame, and through which
+// skin bone each region's bone resolves (DESIGN.md §5).
+void DeformationDetails(uint32_t refId) {
+  for (const world::ActorState& actor : world::Actors()) {
+    if (actor.refId != refId) continue;
+    ImGui::SeparatorText("Deformation");
+    if (!ImGui::BeginTable("deformation", 3,
+                           ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                               ImGuiTableFlags_SizingStretchProp))
+      return;
+    ImGui::TableSetupColumn("Mesh", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+    ImGui::TableSetupColumn("Active", ImGuiTableColumnFlags_WidthStretch, 0.7f);
+    ImGui::TableSetupColumn("Regions -> skin bone", ImGuiTableColumnFlags_WidthStretch, 4.0f);
+    ImGui::TableHeadersRow();
+    for (const world::MeshState& mesh : actor.meshes) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(mesh.name.empty() ? "(no name)" : mesh.name.c_str());
+      ImGui::TableNextColumn();
+      ImGui::TextColored(mesh.active ? kAccent : kTextDim, "%d", mesh.active);
+      ImGui::TableNextColumn();
+      if (mesh.bindings.empty()) ImGui::TextColored(kTextDim, "none reach it");
+      bool first = true;
+      for (const world::MeshBinding& binding : mesh.bindings) {
+        const world::RegionState& region = actor.regions[size_t(binding.region)];
+        const world::RegionDef* def = world::FindDef(region.group, region.region);
+        if (!def) continue;
+        if (!first) ImGui::SameLine();
+        first = false;
+        const std::string anchor = scene::Name(binding.anchor);
+        ImGui::TextColored(kTextDim, "%s%s%s", def->name.c_str(),
+                           anchor == def->bone ? "" : " -> ", anchor == def->bone ? "" : anchor.c_str());
+      }
+    }
+    ImGui::EndTable();
+    return;
+  }
+}
+
 void ActorDetails(const actors::Actor& actor) {
   ImGui::SeparatorText(actor.name.empty() ? "(no name)" : actor.name.c_str());
   ImGui::TextColored(kTextDim, "Reference %08X, base %08X, skeleton %s", actor.refId,
@@ -167,6 +207,7 @@ void ActorDetails(const actors::Actor& actor) {
     }
     ImGui::EndTable();
   }
+  DeformationDetails(actor.refId);
   ImGui::Spacing();
   ImGui::TextColored(kTextDim, "Skinned meshes and the listed bones they are weighted to");
   for (const actors::Mesh& mesh : actor.meshes) {

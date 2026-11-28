@@ -44,6 +44,11 @@ struct Stats {
   int outcomes[patch::kOutcomes] = {};
   int refused = 0;          // the device rejected a patched stream (created unpatched)
   int lowestCap = 0, highestCap = 0;
+  // skinned shaders: which declare NORMAL0 / TANGENT0 / BINORMAL0 inputs, how many temporaries
+  // they leave free (index: free count, capped at 12) and the fewest free instruction slots
+  int withNormal = 0, withTangent = 0, withBinormal = 0;
+  int freeTemps[13] = {};
+  int fewestFreeSlots = -1;
   // the last complete frame
   uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, countUploads = 0;
   uint32_t records = 0, ellipsoids = 0;

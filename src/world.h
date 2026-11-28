@@ -145,6 +145,7 @@ struct ActorState {
   std::vector<RegionState> regions;
   std::vector<MeshState> meshes;
   uint32_t meshScanFrame = 0;   // when the skinned geometries were last listed
+  uint32_t sceneSignature = 0;  // the root's children and grandchildren when last listed
   WeaponState weapon;
 };
 
@@ -155,6 +156,7 @@ struct Stats {
   int actors = 0, regions = 0, substeps = 0, resets = 0;
   int meshes = 0, records = 0, ellipsoids = 0;  // GPU deformation records this frame
   int culled = 0;                                // ellipsoids left out by the bounds test
+  int rescans = 0;                               // mesh lists refreshed (equipment changes)
   float cpuMicroseconds = 0;
 };
 const Stats& LastStats();

@@ -367,3 +367,23 @@ docs/shader-census.md has the numbers.
   carried into mesh space at scan time). On the Strip: 41 meshes get ellipsoids instead of 64,
   135 ellipsoids per frame instead of 196, 35 float uploads and 44 count uploads per frame.
 - Rejected: `vs_3_0` (pixel shaders and fog), compute/stream-out (not in D3D9), packing.
+
+## 2026-11-28 — What is left, owner's priorities
+
+- **Normal correction: needed**, because inflate visibly changes shapes while the lighting still
+  uses the original normals. Next after closing M5.
+- **Dropped or back burner:** per-NPC overrides (not needed for now), collisions (not needed),
+  "follow" chains (no use case seen).
+- The weapon tip is already editable ("Tip (model units)") and saved in the config.
+- Closing M5: refresh an actor's meshes when its equipment changes (cheap per-frame check
+  instead of the 30-frame rescan), mesh detail in the Actors tab, DESIGN.md status.
+- **Equipment refresh:** each frame a hash of the root's children and grandchildren pointers;
+  a change rescans that actor's meshes at once, and a full rescan still runs every 120 frames
+  for anything attached deeper (DESIGN.md §6's "cheap per-frame checks plus a slow rescan").
+  Measured stable on the Strip (no rescans while nothing changes). xNVSE's equip events were
+  not needed: the model is attached frames after the event anyway.
+- **Actors tab:** a Deformation table for a simulated actor: per mesh, the ellipsoids active
+  this frame and the skin bone each region resolves to.
+- Measured for normal correction (deform self-test): of 129 skinned shaders 93 read NORMAL0,
+  75 also TANGENT0 and BINORMAL0 (the rest are shadow/depth variants); 44 leave only 3
+  temporaries free; the fewest free instruction slots is 65.

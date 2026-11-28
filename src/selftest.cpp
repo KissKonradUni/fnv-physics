@@ -204,8 +204,9 @@ void StartCommand(const std::string& line) {
                  actor.weapon.label.c_str(), actor.weapon.holsterName.c_str(),
                  actor.weapon.armHolster ? " (arm)" : "");
     }
-    PHYS_LOG("selftest: physics: %d actors, %d regions, largest offset %.3f, %.0f us, frame %.2f ms",
-             stats.actors, regions, largest, stats.cpuMicroseconds, stats.seconds * 1000);
+    PHYS_LOG("selftest: physics: %d actors, %d regions, largest offset %.3f, %.0f us, frame %.2f ms, "
+             "%d mesh rescans",
+             stats.actors, regions, largest, stats.cpuMicroseconds, stats.seconds * 1000, stats.rescans);
     if (!regions) return Fail("no region is simulated");
     if (broken) return Fail(std::to_string(broken) + " regions with non-finite offsets");
     if (outside) return Fail(std::to_string(outside) + " regions outside their limit");
@@ -220,6 +221,12 @@ void StartCommand(const std::string& line) {
                     " " + std::to_string(d.outcomes[i]);
     PHYS_LOG("selftest: deform shaders: %s; refused %d; up to %d ellipsoids per draw; patching %s",
              outcomes.c_str(), d.refused, d.highestCap, deform::PatchingEnabled() ? "on" : "off");
+    std::string temps;
+    for (int i = 0; i <= 12; ++i)
+      if (d.freeTemps[i]) temps += " " + std::to_string(i) + ":" + std::to_string(d.freeTemps[i]);
+    PHYS_LOG("selftest: deform skinned inputs: normal %d, tangent %d, binormal %d; free temps "
+             "(count:shaders)%s; fewest free slots %d",
+             d.withNormal, d.withTangent, d.withBinormal, temps.c_str(), d.fewestFreeSlots);
     PHYS_LOG("selftest: deform last frame: %u patched draws, %u with a record, %u uploads, %u "
              "count uploads; %u records, %u ellipsoids, %u culled; %d meshes of simulated actors",
              d.patchedDraws, d.recordDraws, d.uploads, d.countUploads, d.records, d.ellipsoids,
