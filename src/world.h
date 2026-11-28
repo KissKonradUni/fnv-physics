@@ -36,8 +36,11 @@ struct GroupDef {
 
 struct WeaponDef {
   bool enabled = true;
-  bool melee = false;        // melee and unarmed weapons (they spin about their grip)
+  bool melee = true;         // one- and two-handed melee weapons
+  bool unarmed = false;      // fist weapons (power fist, brass knuckles): worn on the hand
   bool thrown = false;       // grenades, mines and thrown weapons
+  // Weapons whose holster spot is on an arm or hand never swing (owner): the `Weapon` bone's
+  // parent chain decides, whatever the weapon type.
   Vec3 tip{0, 25, 0};        // the swinging end, in the weapon model's frame (units)
   float maxAngleDegrees = 10;
   soft::Dynamics dynamics;
@@ -78,6 +81,9 @@ struct WeaponState {
   uintptr_t bone = 0, node = 0;  // `Weapon` bone; its first child, the weapon model (held)
   uintptr_t checkedNode = 0;     // the model whose weapon type was looked up
   bool allowed = false;          // its type may swing (WeaponDef filters)
+  uintptr_t holster = 0;         // the `Weapon` bone's parent when last checked
+  bool armHolster = false;       // that parent is an arm or hand bone (or below one)
+  std::string holsterName;       // the parent's name, for the menu
   std::string label;             // what the menu shows: weapon form and type
   Mat3 restRotation;             // the local rotation the game gives the model this frame
   Mat3 swing;                    // simulated at the main loop, applied after the game's update

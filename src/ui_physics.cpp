@@ -157,7 +157,9 @@ void PhysicsTab() {
     ImGui::Checkbox("Enabled##weapon", &weapon.enabled);
     ImGui::SameLine();
     ImGui::Checkbox("Melee", &weapon.melee);
-    ImGui::SetItemTooltip("Melee and unarmed weapons spin about their grip: off by default.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Unarmed", &weapon.unarmed);
+    ImGui::SetItemTooltip("Fist weapons spin about their grip: off by default.");
     ImGui::SameLine();
     ImGui::Checkbox("Thrown", &weapon.thrown);
     Drag3("Tip (model units)", weapon.tip, 0.1f, -60, 60, "%.1f");
@@ -184,7 +186,10 @@ void PhysicsTab() {
       ImGui::SameLine();
       ImGui::TextDisabled("[weapon %.1f°]", actor.weapon.angleDegrees);
     }
-    if (!actor.weapon.label.empty()) ImGui::TextDisabled("   %s", actor.weapon.label.c_str());
+    if (!actor.weapon.label.empty())
+      ImGui::TextDisabled("   %s, holster %s%s", actor.weapon.label.c_str(),
+                          actor.weapon.holsterName.c_str(),
+                          actor.weapon.armHolster ? " (arm: not swung)" : "");
   }
 }
 

@@ -190,6 +190,10 @@ void StartCommand(const std::string& line) {
       if (actor.weapon.swinging)
         PHYS_LOG("selftest: physics %08X weapon swing %.2f deg", actor.refId,
                  actor.weapon.angleDegrees);
+      if (!actor.weapon.label.empty())
+        PHYS_LOG("selftest: physics %08X weapon %s, holster %s%s", actor.refId,
+                 actor.weapon.label.c_str(), actor.weapon.holsterName.c_str(),
+                 actor.weapon.armHolster ? " (arm)" : "");
     }
     PHYS_LOG("selftest: physics: %d actors, %d regions, largest offset %.3f, %.0f us, frame %.2f ms",
              stats.actors, regions, largest, stats.cpuMicroseconds, stats.seconds * 1000);

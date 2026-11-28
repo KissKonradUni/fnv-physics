@@ -216,3 +216,14 @@ docs/shader-census.md has the numbers.
   bone's axes (default), so breast.L/R share forward (+Y of Spine2) although their own axes
   are rotated and mirrored. Default centre 2 units forward, radius 6 (was 5.5 at the origin).
 - Tests: `load quicksave` picks up the owner's newest save (overwritten in play).
+
+## 2026-11-28 — Melee weapons swing again; the holster spot decides
+
+- Owner: excluding every melee weapon looked wrong for many of them. One- and two-handed melee
+  weapons now swing by default; only unarmed (fist) weapons are off, by type (menu option).
+- **Holster spot:** whatever the type, a weapon whose `Weapon` bone hangs on an arm or hand
+  never swings. Walking up from the bone's parent, a torso or leg bone (`Spine`, `Pelvis`,
+  `Neck`, `Thigh`, `Calf`) means a back, side or hip holster; an arm bone (`Clavicle`,
+  `UpperArm`, `Forearm`, `ForeTwist`, `Hand`, `Finger`) means worn on the arm. Checked again
+  whenever the parent changes. Measured: Veronica's holstered power fist sits on
+  `Bip01 R ForeTwist`; rifles and shotguns on `Bip01 Spine2`.

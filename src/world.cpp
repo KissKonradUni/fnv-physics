@@ -19,6 +19,13 @@ constexpr int kMaxHighActors = 256;
 // The default human skeleton: what NPC base forms without a skeleton path use (M1 census).
 constexpr const char kDefaultSkeleton[] = "characters\\_male\\skeleton.nif";
 constexpr const char kWeaponBone[] = "Weapon";
+// Holster spots: walking up from the `Weapon` bone's parent, a torso bone ends the search
+// (back, side and hip holsters), an arm or hand bone means the weapon is worn on the arm.
+// Bone names of the installed skeleton (Robert's NVCS-based; M1 actors report).
+constexpr const char* kTorsoBones[] = {"Spine", "Pelvis", "Neck", "Thigh", "Calf"};
+constexpr const char* kArmBones[] = {"Clavicle", "UpperArm", "UpArm", "Forearm", "ForeTwist",
+                                     "Hand", "Finger"};
+constexpr int kMaxHolsterDepth = 8;
 
 // Defaults for the installed skeleton (Robert's NVCS-based). Placeholders until tuned in play:
 // gravity is off because the meshes are modelled in their resting, already sagging shape.
@@ -112,6 +119,19 @@ void RestoreWeapon(WeaponState& weapon) {
   soft::Reset(weapon.particle);
 }
 
+// True when `parent` (the `Weapon` bone's parent) is an arm or hand bone, or lies below one.
+bool IsArmHolster(uintptr_t parent) {
+  for (int depth = 0; parent && depth < kMaxHolsterDepth; ++depth) {
+    const std::string name = scene::Name(parent);
+    for (const char* torso : kTorsoBones)
+      if (name.find(torso) != std::string::npos) return false;
+    for (const char* arm : kArmBones)
+      if (name.find(arm) != std::string::npos) return true;
+    parent = scene::Get<uintptr_t>(parent + engine::av::kParent);
+  }
+  return false;
+}
+
 void UpdateWeapon(ActorState& actor, float seconds) {
   WeaponState& weapon = actor.weapon;
   const WeaponDef& def = g_profile.weapon;
@@ -134,9 +154,12 @@ void UpdateWeapon(ActorState& actor, float seconds) {
     if (g_noLookup) weapon.allowed = true;
     if (form && scene::Get<uint8_t>(form + engine::form::kType) == engine::weapon::kFormType) {
       const uint8_t type = scene::Get<uint8_t>(form + engine::weapon::kWeaponType);
-      const bool melee = type <= engine::weapon::kTwoHandMelee;
+      const bool unarmed = type == engine::weapon::kHandToHandMelee;
+      const bool melee = type == engine::weapon::kOneHandMelee ||
+                         type == engine::weapon::kTwoHandMelee;
       const bool thrown = type >= engine::weapon::kOneHandGrenade;
-      weapon.allowed = (!melee || def.melee) && (!thrown || def.thrown);
+      weapon.allowed = (!unarmed || def.unarmed) && (!melee || def.melee) &&
+                       (!thrown || def.thrown);
       static constexpr const char* kTypes[] = {
           "unarmed", "one-hand melee", "two-hand melee", "pistol", "energy pistol", "rifle",
           "automatic", "energy rifle", "two-hand handle", "launcher", "grenade", "mine",
@@ -146,7 +169,15 @@ void UpdateWeapon(ActorState& actor, float seconds) {
       weapon.label = name + ", type unknown: not swung";
     }
   }
-  const bool holstered = node && weapon.allowed && !scene::IsWeaponOut(actor.ref);
+  // the game moves the `Weapon` bone between holster and hand: recheck when its parent changes
+  const uintptr_t holster = weapon.bone ? scene::Get<uintptr_t>(weapon.bone + engine::av::kParent) : 0;
+  if (holster != weapon.holster) {
+    weapon.holster = holster;
+    weapon.holsterName = holster ? scene::Name(holster) : std::string();
+    weapon.armHolster = IsArmHolster(holster);
+  }
+  const bool holstered = node && weapon.allowed && !weapon.armHolster &&
+                         !scene::IsWeaponOut(actor.ref);
   if (!def.enabled || !holstered || node != weapon.node) RestoreWeapon(weapon);
   if (!def.enabled || !holstered) return;
   if (!weapon.node) {
