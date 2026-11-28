@@ -30,6 +30,9 @@ struct Shape {
   Vec3 radii{6, 6, 6};      // semi-axes along its own axes
   float strength = 1;       // multiplies the displacement
   float falloff = 1.5f;     // exponent: 1 soft, higher tighter (> 0)
+  // Static inflate (> 0) or deflate (< 0): points move away from (towards) the centre by
+  // (p - centre) * inflate * weight, on top of the simulated displacement.
+  float inflate = 0;
 };
 
 // Affine map from a space to unit-ellipsoid coordinates: u = linear * p + offset.
@@ -56,7 +59,11 @@ struct MeshEllipsoid {
   UnitMap map;
   Vec3 displacement;  // strength already applied
   float falloff = 1;
+  Vec3 centre;        // in mesh space
+  float inflate = 0;
 };
+// Where a mesh point moves under one ellipsoid (the CPU reference of the GPU patch).
+Vec3 Deformed(const MeshEllipsoid& ellipsoid, const Vec3& point);
 MeshEllipsoid InMesh(const Shape& shape, const Mat3& axes, const Transform& boneToMesh,
                      const Vec3& boneOffset);
 

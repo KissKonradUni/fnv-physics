@@ -30,6 +30,7 @@ constexpr uint32_t kMeshRescanFrames = 30;  // new armor shows undeformed for at
 constexpr int kMaxAnchorDepth = 16;          // bone to skin-bone ancestor, at most
 constexpr float kNegligibleDisplacement = 1e-4f;  // units in mesh space: no upload below this
 constexpr float kMinFalloff = 0.05f;         // the shader's pow(0, e) needs e > 0
+constexpr float kInflatePeak = 0.385f;       // max of s(1 - s²) over s in [0, 1]: 2/(3√3)
 
 // Self-test bisection switches (FNV_PHYSICS_DEBUG=noweapon,nolookup).
 bool DebugFlag(const char* flag) {
@@ -251,21 +252,25 @@ void BuildRecords(ActorState& actor, std::vector<deform::Record>& records, Stats
     items.clear();
     for (const MeshBinding& binding : mesh.bindings) {
       const RegionState& region = actor.regions[size_t(binding.region)];
-      if (!region.bone) continue;
-      const RegionDef& def = g_profile.groups[region.group].regions[region.region];
-      if (def.shape.strength == 0) continue;
+      const RegionDef* def = FindDef(region.group, region.region);
+      if (!region.bone || !def) continue;
+      if (def->shape.strength == 0 && def->shape.inflate == 0) continue;
       // the rest chain from A down to B, from the live local transforms (soft-body bones are
       // not animated); never through world space (float precision, CLAUDE.md)
       Transform chain;
       for (uintptr_t node : binding.chain)
         chain = chain * scene::Get<Transform>(node + engine::av::kLocalRotate);
-      const soft::MeshEllipsoid ellipsoid =
-          soft::InMesh(def.shape, region.axes, binding.meshFromAnchor * chain, region.localOffset);
-      const float size = Length(ellipsoid.displacement);
+      soft::MeshEllipsoid ellipsoid =
+          soft::InMesh(def->shape, region.axes, binding.meshFromAnchor * chain, region.localOffset);
+      ellipsoid.falloff = std::max(ellipsoid.falloff, kMinFalloff);
+      // the largest move it can cause: the displacement, or the inflate's peak, which is at
+      // |u| = 1/√3 for falloff 1 (about 0.385 of the radius)
+      const Vec3& radii = def->shape.radii;
+      const float reach = std::fabs(def->shape.inflate) * kInflatePeak *
+                          std::max({radii.x, radii.y, radii.z});
+      const float size = std::max(Length(ellipsoid.displacement), reach);
       if (!(size >= kNegligibleDisplacement) || !Finite(ellipsoid.map.offset)) continue;
-      items.push_back({patch::Pack(ellipsoid.map, ellipsoid.displacement,
-                                   std::max(ellipsoid.falloff, kMinFalloff)),
-                       size});
+      items.push_back({patch::Pack(ellipsoid), size});
     }
     if (items.empty()) continue;
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.size > b.size; });
@@ -391,6 +396,12 @@ ActorState* Track(const Candidate& candidate) {
 }  // namespace
 
 Profile& ActiveProfile() { return g_profile; }
+
+const RegionDef* FindDef(int group, int region) {
+  if (group < 0 || group >= int(g_profile.groups.size())) return nullptr;
+  const GroupDef& g = g_profile.groups[size_t(group)];
+  return region >= 0 && region < int(g.regions.size()) ? &g.regions[size_t(region)] : nullptr;
+}
 Settings& ActiveSettings() { return g_settings; }
 void ProfileChanged() { ++g_profileVersion; }
 const std::vector<ActorState>& Actors() { return g_actors; }
@@ -422,6 +433,13 @@ void Update() {
         const RegionDef& def = g_profile.groups[region.group].regions[region.region];
         region.boneWorld = WorldTransform(region.bone);
         region.restWorld = region.boneWorld.Apply(region.axes * def.shape.centre);
+        if (!def.simulate) {  // shape only
+          soft::Reset(region.particle);
+          region.lastStep = {};
+          region.localOffset = {};
+          ++stats.regions;
+          continue;
+        }
         region.lastStep = soft::Step(region.particle, def.dynamics, region.restWorld,
                                      region.boneWorld.rotate, stats.seconds);
         region.localOffset = soft::LocalOffset(region.particle, region.boneWorld.rotate,

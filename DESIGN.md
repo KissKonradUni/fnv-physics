@@ -101,16 +101,17 @@ u      = M · (v_pos, 1)              3 × dp4: unit-ellipsoid coordinates (3×4
 t      = max(1 − u·u, 0)             1 at the origin, 0 on the surface and outside
 w      = t ^ D.w                     falloff exponent (> 0): 1 is soft, higher is tighter
 p.xyz += D.xyz · w                   D.xyz = strength · displacement in mesh space (1 register)
+p.xyz += (v_pos − C.xyz) · C.w · w   C.xyz = centre in mesh space, C.w = inflate (1 register)
 ```
 
-That is 8 instructions (10 slots, `pow` takes 3) and 4 constant registers per ellipsoid, from
-c201. `c200 = (0, 1, 0, 0)` is the patch's own `def`, so it is never uploaded. Each instruction
+That is 11 instructions (13 slots, `pow` takes 3) and 5 constant registers per ellipsoid, from
+c201. Inflate is static and signed (> 0 out, < 0 in); the simulated displacement adds on top. `c200 = (0, 1, 0, 0)` is the patch's own `def`, so it is never uploaded. Each instruction
 reads at most one constant register (the conservative `vs_2_0` rule), and no `_sat` modifier
 is used. With zero constants the result is exactly `v_pos`, so a patched shader drawing
 something we do not deform is unchanged (native tests: bit-identical; in game: the same as the
 unpatched originals within the frame-to-frame noise). M1 measured the budget
 (docs/shader-census.md); in game every one of the 129 skinned shaders is patched, with caps of
-6 to 8 ellipsoids (`min(room, 8)`). Each patched shader's original is kept and can be bound
+4 to 8 ellipsoids (`min(room, 8)`). Each patched shader's original is kept and can be bound
 instead (menu: "Original shaders") for comparisons.
 
 Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same

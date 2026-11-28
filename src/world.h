@@ -23,6 +23,8 @@ struct RegionDef {
   // The shape's centre and rotation are given along the parent bone's axes (still relative to
   // this bone's origin). Mirrored bones such as breast.L/R then share "forward".
   bool parentAxes = true;
+  // Off: shape only (inflate / deflate), no particle; the dynamics are ignored.
+  bool simulate = true;
   soft::Shape shape;
   soft::Dynamics dynamics;
 };
@@ -66,6 +68,9 @@ Profile DefaultProfile();
 
 Profile& ActiveProfile();
 Settings& ActiveSettings();
+// The definition of a region state, or null when the profile changed under it (an editor
+// deletion before the next Update rebinds).
+const RegionDef* FindDef(int group, int region);
 // Call after changing the profile's structure (adding or removing groups or regions).
 void ProfileChanged();
 

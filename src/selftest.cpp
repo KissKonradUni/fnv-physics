@@ -302,6 +302,16 @@ void StartCommand(const std::string& line) {
     ReadFile(store::Path(), text);
     PHYS_LOG("selftest: config %s, %zu bytes", store::Path().c_str(), text.size());
     Done(store::Path());
+  } else if (verb == "inflate") {
+    // every region becomes shape only with this inflate (0: back to simulated, no inflate)
+    const float amount = std::strtof(arg.c_str(), nullptr);
+    for (world::GroupDef& group : world::ActiveProfile().groups)
+      for (world::RegionDef& region : group.regions) {
+        region.shape.inflate = amount;
+        region.simulate = amount == 0;
+      }
+    world::ProfileChanged();
+    Done();
   } else if (verb == "upload") {
     deform::ActiveSettings().upload = arg != "off";
     Done();

@@ -28,6 +28,7 @@
 //                       the device refused a patched shader or someone else wrote our
 //                       constants; `records`: fail without draws that got ellipsoids, `none`:
 //                       fail with any
+//   inflate <amount>    every region shape only with this inflate (0: simulated again)
 //   upload on|off       per-draw ellipsoid constants (off: every draw gets zeros)
 //   originals on|off    bind every patched shader's unpatched original instead
 //   sameshot <a> <b> <pixels> <delta>

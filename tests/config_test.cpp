@@ -1,7 +1,10 @@
 // Native tests of src/config: the built-in profile survives a JSON round trip, missing fields
 // keep their defaults, enums and vectors have their file form, broken text is rejected.
 #include "src/config.h"
+#include "src/profile_edit.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -55,6 +58,36 @@ int main() {
   untouched.menu.scale = 0.75f;
   CHECK(!config::Read("{\"menu\": ", untouched, error) && !error.empty(), "broken JSON is rejected");
   CHECK(untouched.menu.scale == 0.75f, "a failed read leaves the target alone");
+
+  // left/right names and mirroring
+  CHECK(world::OtherSide("breast.L") == "breast.R" && world::OtherSide("breast.R") == "breast.L", "dot");
+  CHECK(world::OtherSide("Bip01 L Buttock") == "Bip01 R Buttock", "biped");
+  CHECK(world::OtherSide("Left") == "Right" && world::OtherSide("Bip01 Spine2").empty(), "names");
+  world::RegionDef left;
+  left.name = "Left";
+  left.bone = "Bip01 L Thigh";
+  left.shape.centre = {1, 2, 3};
+  left.shape.rotationDegrees = {10, 20, 30};
+  left.shape.inflate = 0.25f;
+  const world::RegionDef right = world::Mirrored(left, 2);
+  CHECK(right.bone == "Bip01 R Thigh" && right.name == "Right", "mirrored names");
+  CHECK(right.shape.centre.x == 1 && right.shape.centre.y == 2 && right.shape.centre.z == -3, "centre");
+  CHECK(right.shape.rotationDegrees.x == -10 && right.shape.rotationDegrees.y == -20 &&
+            right.shape.rotationDegrees.z == 30, "rotation");
+  CHECK(right.shape.inflate == 0.25f, "other values copied");
+  // the mirrored rotation is the reflection of the original: S R S
+  {
+    Mat3 reflect;
+    reflect.m[2][2] = -1;
+    const Mat3 expected = reflect * EulerDegrees(left.shape.rotationDegrees) * reflect;
+    const Mat3 actual = EulerDegrees(right.shape.rotationDegrees);
+    float worst = 0;
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j) worst = std::max(worst, std::fabs(expected.m[i][j] - actual.m[i][j]));
+    CHECK(worst < 1e-5f, "rotation is the reflection (off by %g)", worst);
+  }
+  left.parentAxes = false;
+  CHECK(world::Mirrored(left, 2).shape.centre.z == 3, "own axes: copied as is");
 
   if (g_failures) {
     std::printf("%d failures\n", g_failures);

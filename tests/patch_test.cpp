@@ -294,7 +294,7 @@ void TestStructure(bool sm30) {
           ++positionReads;
     i += 1 + length;
   }
-  CHECK(positionReads == 1 + 3 * patch::kMaxEllipsoids, "position input read %d times", positionReads);
+  CHECK(positionReads == 1 + 4 * patch::kMaxEllipsoids, "position input read %d times", positionReads);
 }
 
 void TestIdentity(bool sm30) {
@@ -334,14 +334,14 @@ void TestDisplacement(bool sm30) {
   cases[1].axes = EulerDegrees({0, 30, 0});
   cases[1].boneToMesh = {EulerDegrees({-15, 60, 10}), {-2, -3, 1}, 1.1f};
   cases[1].offset = {-1.5f, 0.25f, 0.75f};
-  cases[2].shape = {{0, 0, 0}, {0, 0, 0}, {10, 10, 10}, 1, 1};
+  cases[0].shape.inflate = 0.4f;
+  cases[2].shape = {{0, 0, 0}, {0, 0, 0}, {10, 10, 10}, 1, 1, -0.3f};
   cases[2].offset = {0, 0, 3};
   std::vector<patch::EllipsoidConstants> constants;
   std::vector<soft::MeshEllipsoid> ellipsoids;
   for (const Case& c : cases) {
     ellipsoids.push_back(soft::InMesh(c.shape, c.axes, c.boneToMesh, c.offset));
-    constants.push_back(patch::Pack(ellipsoids.back().map, ellipsoids.back().displacement,
-                                    ellipsoids.back().falloff));
+    constants.push_back(patch::Pack(ellipsoids.back()));
   }
   float worst = 0, moved = 0;
   int inside = 0;
@@ -349,9 +349,8 @@ void TestDisplacement(bool sm30) {
     Vec3 displaced = p;
     bool any = false;
     for (const soft::MeshEllipsoid& e : ellipsoids) {
-      const float w = soft::Weight(e.map, p, e.falloff);
-      displaced += e.displacement * w;
-      any |= w > 0;
+      displaced += soft::Deformed(e, p);
+      any |= soft::Weight(e.map, p, e.falloff) > 0;
     }
     inside += any;
     Outputs expected, actual;
@@ -429,6 +428,8 @@ void TestInMesh() {
   CHECK(worstWeight < 1e-3f, "weights differ by %g", worstWeight);
   CHECK(displacementError < 1e-4f, "displacement differs by %g", displacementError);
   CHECK(soft::Weight(mesh.map, centreMesh, shape.falloff) > 0.9999f, "centre weight");
+  CHECK(Length(meshToWorld.Apply(mesh.centre) - boneWorld.Apply(axes * shape.centre)) < 1e-2f,
+        "centre in mesh space");
 }
 
 }  // namespace

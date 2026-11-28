@@ -310,3 +310,27 @@ docs/shader-census.md has the numbers.
 - **Self-test runs read and write the config in their capture folder**, never the owner's;
   `config` checks save, the unsaved marker and revert in game.
 - The built-in profile moved to `src/profile_defaults.cpp` (platform independent) for the test.
+
+## 2026-11-28 — M5 editor and inflate
+
+- **Physics tab editor:** add, rename, duplicate and delete groups and ellipsoids; a bone picker
+  with a filter, listing the reference actor's skeleton (the player, else the nearest simulated
+  actor); "Simulate" and "Parent bone's axes" switches; an Inflate slider (−1 to 1). Deleting
+  asks once more. List changes are applied after the widgets are drawn, and every lookup from
+  live state to its definition is bounds-checked (`world::FindDef`), so an edit can never leave
+  an index dangling until the next update rebinds.
+- **Inflate / deflate in the shader:** a fifth register per ellipsoid (centre in mesh space,
+  amount), `add`, `mul`, `mad`: 13 slots per ellipsoid, caps now 4 to 8 (still above the four
+  default regions per mesh). Zero constants stay an exact identity (native interpreter test).
+  The records keep an ellipsoid when it moves or inflates; the sort key is the larger of its
+  displacement and the inflate's peak (0.385 · amount · radius).
+- **Shape only:** "Simulate" off resets the particle and skips the step; the debug view draws
+  such ellipsoids in blue, the selected one bright, the others dim.
+- **Copy to other side:** the counterpart bone by name (`.L/.R`, ` L / R `, `Left/Right`,
+  `_L/_R`). Along the parent's axes, the centre and rotation are mirrored across the axis on
+  which the two bones' translations differ in sign in the actual skeleton (Biped's Z when no
+  actor shows both), i.e. the rotation becomes S·R·S; along a bone's own axes the values are
+  copied. An existing region on the other bone is overwritten, keeping its name. The naming
+  and mirroring are platform independent and tested natively.
+- Not done: "seed from bone" (an ellipsoid's centre is already relative to its bone; a new one
+  starts there), "follow" chains, dragging in 3D, per-NPC overrides.

@@ -15,11 +15,14 @@
 //   max t.x, t.x, c200.x      clamped at 0 (outside the ellipsoid)
 //   pow t.x, t.x, c[k+3].w    ^ falloff exponent
 //   mad p.xyz, c[k+3], t.x, p p += D * w   (D: strength * displacement in mesh space)
+//   add u.xyz, v, -c[k+4]     v - centre (mesh space)
+//   mul t.y, t.x, c[k+4].w    w * inflate (signed: > 0 inflates, < 0 deflates)
+//   mad p.xyz, u, t.y, p      p += (v - centre) * inflate * w
 //
 // c200 is the shader's own `def c200, 0, 1, 0, 0`, so it never needs uploading. Each
 // instruction reads at most one constant register and no _sat modifier is used (the strict
-// vs_2_0 rules). With all-zero ellipsoid constants, u = 0, t = pow(1, 0) = 1 and p += 0: the
-// output equals the unpatched shader's exactly.
+// vs_2_0 rules). With all-zero ellipsoid constants, u = 0, t = pow(1, 0) = 1 and p += 0 twice:
+// the output equals the unpatched shader's exactly.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -33,7 +36,8 @@ namespace phys::patch {
 // c118, other vertex shaders at most c45).
 inline constexpr uint32_t kConstantBase = 200;     // def'd by the patch: (0, 1, 0, 0)
 inline constexpr uint32_t kFirstEllipsoid = 201;
-inline constexpr uint32_t kRegistersPerEllipsoid = 4;  // 3 map rows, then D (xyz) + falloff (w)
+// 3 map rows; D (xyz) + falloff (w); centre (xyz) + inflate (w)
+inline constexpr uint32_t kRegistersPerEllipsoid = 5;
 inline constexpr uint32_t kConstantRegisters = 256;    // vs_2_0 / vs_3_0 float constants
 inline constexpr int kMaxEllipsoids = 8;               // per-shader cap (M1: room is 5 to 18)
 
@@ -44,7 +48,8 @@ inline constexpr uint32_t kSlots20 = 256, kSlots30 = 512;
 
 inline constexpr int kTempsNeeded = 3;            // position, u, t
 inline constexpr uint32_t kSlotsFixed = 1;        // the mov of the position
-inline constexpr uint32_t kSlotsPerEllipsoid = 10;  // dp4 ×3, dp3, add, max, pow (3), mad
+// dp4 ×3, dp3, add, max, pow (3), mad, then add, mul, mad for inflate
+inline constexpr uint32_t kSlotsPerEllipsoid = 13;
 
 enum class Outcome : uint8_t {
   kPatched,
@@ -71,11 +76,11 @@ struct Result {
 // Patches a token stream (ending with the end token). `maxEllipsoids` lowers the cap.
 Result Patch(const uint32_t* tokens, int maxEllipsoids = kMaxEllipsoids);
 
-// The four constant registers of one ellipsoid: the map rows (linear row, offset in w), then
-// the displacement (xyz) and the falloff exponent (w).
+// The constant registers of one ellipsoid: the map rows (linear row, offset in w), the
+// displacement (xyz) and falloff exponent (w), the centre (xyz) and inflate amount (w).
 struct EllipsoidConstants {
   float rows[kRegistersPerEllipsoid][4] = {};
 };
-EllipsoidConstants Pack(const soft::UnitMap& map, const Vec3& displacement, float falloff);
+EllipsoidConstants Pack(const soft::MeshEllipsoid& ellipsoid);
 
 }  // namespace phys::patch

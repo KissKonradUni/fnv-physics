@@ -139,6 +139,10 @@ Result Patch(const uint32_t* tokens, int maxEllipsoids) {
         Op(kPow, 3), Dst(kTemp, t, kMaskX), Src(kTemp, t, kSwizzleX), Src(kConst, c + 3, kSwizzleW),
         Op(kMad, 4), Dst(kTemp, p, kMaskXyz), Src(kConst, c + 3, kSwizzleXyzw), Src(kTemp, t, kSwizzleX),
                      Src(kTemp, p, kSwizzleXyzw),
+        Op(kAdd, 3), Dst(kTemp, u, kMaskXyz), Src(kInput, v, kSwizzleXyzw), Src(kConst, c + 4, kSwizzleXyzw, true),
+        Op(kMul, 3), Dst(kTemp, t, kMaskY), Src(kTemp, t, kSwizzleX), Src(kConst, c + 4, kSwizzleW),
+        Op(kMad, 4), Dst(kTemp, p, kMaskXyz), Src(kTemp, u, kSwizzleXyzw), Src(kTemp, t, kSwizzleY),
+                     Src(kTemp, p, kSwizzleXyzw),
     });
   }
   const size_t shift = out.size() - body;
@@ -152,17 +156,20 @@ Result Patch(const uint32_t* tokens, int maxEllipsoids) {
   return result;
 }
 
-EllipsoidConstants Pack(const soft::UnitMap& map, const Vec3& displacement, float falloff) {
+EllipsoidConstants Pack(const soft::MeshEllipsoid& ellipsoid) {
   EllipsoidConstants constants;
+  const soft::UnitMap& map = ellipsoid.map;
   const float offset[3] = {map.offset.x, map.offset.y, map.offset.z};
   for (int row = 0; row < 3; ++row) {
     for (int column = 0; column < 3; ++column) constants.rows[row][column] = map.linear.m[row][column];
     constants.rows[row][3] = offset[row];
   }
-  constants.rows[3][0] = displacement.x;
-  constants.rows[3][1] = displacement.y;
-  constants.rows[3][2] = displacement.z;
-  constants.rows[3][3] = falloff;
+  const Vec3& d = ellipsoid.displacement;
+  const Vec3& c = ellipsoid.centre;
+  constants.rows[3][0] = d.x, constants.rows[3][1] = d.y, constants.rows[3][2] = d.z;
+  constants.rows[3][3] = ellipsoid.falloff;
+  constants.rows[4][0] = c.x, constants.rows[4][1] = c.y, constants.rows[4][2] = c.z;
+  constants.rows[4][3] = ellipsoid.inflate;
   return constants;
 }
 

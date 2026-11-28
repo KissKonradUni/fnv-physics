@@ -60,7 +60,14 @@ MeshEllipsoid InMesh(const Shape& shape, const Mat3& axes, const Transform& bone
   out.map = MakeUnitMap(shape, boneToMesh * Transform{axes, {}, 1});
   out.displacement = boneToMesh.ApplyDirection(boneOffset) * shape.strength;
   out.falloff = shape.falloff;
+  out.centre = boneToMesh.Apply(axes * shape.centre);
+  out.inflate = shape.inflate;
   return out;
+}
+
+Vec3 Deformed(const MeshEllipsoid& ellipsoid, const Vec3& point) {
+  const float w = Weight(ellipsoid.map, point, ellipsoid.falloff);
+  return ellipsoid.displacement * w + (point - ellipsoid.centre) * (ellipsoid.inflate * w);
 }
 
 float Weight(const UnitMap& map, const Vec3& point, float falloff) {

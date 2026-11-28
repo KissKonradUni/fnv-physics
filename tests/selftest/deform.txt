@@ -19,6 +19,12 @@ wait 200
 deform none
 shot zeros
 upload on
+# shape only: no motion, the inflate alone must give records
+inflate 0.5
+wait 300
+deform records
+shot inflated
+inflate 0
 wait 500
 frametime 5000
 quit

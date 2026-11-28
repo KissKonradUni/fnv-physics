@@ -36,7 +36,7 @@ against the decomp; no mod code is copied.
   interface. All 467 vertex shaders exist by the main menu. Census: docs/shader-census.md.
 
 - **2026-11-28, M4:** every skinned vertex shader (129) is patched and DXVK accepts all of them;
-  caps 6 to 8 ellipsoids. No foreign write into c201+ was seen. On the Strip save: 14
+  caps 6 to 8 ellipsoids (4 to 8 since inflate added 3 slots per ellipsoid, M5). No foreign write into c201+ was seen. On the Strip save: 14
   simulated actors, 227 skinned meshes, about 200 deformed draws and 114 constant uploads per
   frame, about 60 µs of simulation per frame.
 

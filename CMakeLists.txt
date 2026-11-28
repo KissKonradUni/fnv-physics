@@ -53,6 +53,7 @@ add_library(fnv_physics SHARED
   src/patch.cpp
   src/paths.cpp
   src/profile_defaults.cpp
+  src/profile_edit.cpp
   src/report.cpp
   src/scene.cpp
   src/screenshot.cpp
