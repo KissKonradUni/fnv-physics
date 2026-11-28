@@ -3,6 +3,7 @@
 
 #include "src/census.h"
 #include "src/d3d9_hooks.h"
+#include "src/deform.h"
 #include "src/engine.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
@@ -18,6 +19,33 @@ constexpr uint32_t kPluginVersion = 1;  // 0.0.1
 
 HMODULE g_module = nullptr;
 bool g_selftest = false;
+
+// Fallout Shader Loader (optional neighbour, DESIGN.md §2): its plugin name and the message it
+// sends after recreating shaders (Fallout-Shader-Loader main.cpp, `SL_ShaderRefresh = 0`).
+constexpr char kShaderLoaderName[] = "Shader Loader";
+constexpr uint32_t kShaderLoaderRefresh = 0;
+
+// d3d9hook callbacks: the deformation always, the M1 census in self-test runs.
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids) {
+  phys::deform::OnShaderCreated(shader, ellipsoids);
+  if (g_selftest) phys::census::OnShaderCreated(shader, tokens, ellipsoids);
+}
+void OnShaderSet(IDirect3DVertexShader9* shader) {
+  phys::deform::OnShaderSet(shader);
+  if (g_selftest) phys::census::OnShaderSet(shader);
+}
+void BeforeDraw(IDirect3DDevice9* device, uint32_t primitives) {
+  phys::deform::BeforeDraw(device);
+  if (g_selftest) phys::census::OnDraw(primitives);
+}
+void AfterReset(bool succeeded) {
+  phys::deform::AfterReset();
+  phys::overlay::AfterReset(succeeded);
+}
+
+void OnShaderLoaderMessage(NVSEMessagingInterface::Message* message) {
+  if (message->type == kShaderLoaderRefresh) phys::deform::OnShaderRefresh();
+}
 
 void OnMessage(NVSEMessagingInterface::Message* message) {
   switch (message->type) {
@@ -36,6 +64,7 @@ void OnMessage(NVSEMessagingInterface::Message* message) {
       phys::overlay::OnPresent(loading);
       // after the overlay: its own BeginScene must not count as the next frame's first
       phys::world::FrameEnd();
+      phys::deform::FrameEnd();
       // after the menu is drawn, so a self-test screenshot shows it
       if (g_selftest) phys::selftest::Present(loading);
       break;
@@ -88,17 +117,20 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
   // M1 question: does the game's D3D9 device exist yet when we load?
   PHYS_LOG("load: device %p", static_cast<void*>(phys::engine::Device()));
   messaging->RegisterListener(nvse->GetPluginHandle(), "NVSE", OnMessage);
+  // no harm when Shader Loader is absent: nothing is ever sent
+  messaging->RegisterListener(nvse->GetPluginHandle(), kShaderLoaderName, OnShaderLoaderMessage);
+  PHYS_LOG("load: shader patching %s", phys::deform::PatchingEnabled() ? "on" : "off (FNV_PHYSICS_PATCH=0)");
   g_selftest = phys::selftest::Start(console);
   // Before the renderer starts: device creation must be seen to patch every shader (M1).
   phys::d3d9hook::Listener listener;
-  if (g_selftest) {  // the M1 census runs in self-test runs only
-    listener.shaderCreated = &phys::census::OnShaderCreated;
-    listener.shaderSet = &phys::census::OnShaderSet;
-    listener.beforeDraw = &phys::census::OnDraw;
-  }
+  listener.patchShader = &phys::deform::PatchShader;
+  listener.shaderCreated = &OnShaderCreated;
+  listener.shaderSet = &OnShaderSet;
+  listener.beforeDraw = &BeforeDraw;
+  listener.constantsSet = &phys::deform::OnConstantsSet;
   listener.beforeBeginScene = &phys::world::AfterGameUpdate;
   listener.beforeReset = &phys::overlay::BeforeReset;
-  listener.afterReset = &phys::overlay::AfterReset;
+  listener.afterReset = &AfterReset;
   phys::d3d9hook::Install(listener);
   phys::overlay::Start();
   PHYS_LOG("loaded%s", g_selftest ? " (self-test)" : "");

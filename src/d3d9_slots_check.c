@@ -14,4 +14,5 @@ _Static_assert(SLOT(IDirect3DDevice9Vtbl, DrawPrimitive) == 81, "DrawPrimitive")
 _Static_assert(SLOT(IDirect3DDevice9Vtbl, DrawIndexedPrimitive) == 82, "DrawIndexedPrimitive");
 _Static_assert(SLOT(IDirect3DDevice9Vtbl, CreateVertexShader) == 91, "CreateVertexShader");
 _Static_assert(SLOT(IDirect3DDevice9Vtbl, SetVertexShader) == 92, "SetVertexShader");
+_Static_assert(SLOT(IDirect3DDevice9Vtbl, SetVertexShaderConstantF) == 94, "SetVertexShaderConstantF");
 _Static_assert(SLOT(IDirect3DDevice9ExVtbl, CreateVertexShader) == 91, "Ex device layout");

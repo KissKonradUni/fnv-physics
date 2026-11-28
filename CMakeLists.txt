@@ -42,12 +42,14 @@ add_library(fnv_physics SHARED
   src/actors.cpp
   src/census.cpp
   src/d3d9_hooks.cpp
+  src/deform.cpp
   src/d3d9_slots_check.c
   src/iat.cpp
   src/input_filter.cpp
   src/log.cpp
   src/main.cpp
   src/overlay.cpp
+  src/patch.cpp
   src/paths.cpp
   src/report.cpp
   src/scene.cpp

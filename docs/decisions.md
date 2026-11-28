@@ -232,3 +232,18 @@ docs/shader-census.md has the numbers.
   holds our previous write bit for bit, the game did not set it again, and the swing now goes
   on the remembered rest instead of on our own write (which compounded every frame). The
   physics self-test logs which case each holstered weapon is in.
+
+## 2026-11-28 — M4 GPU deformation, first in game (work in progress)
+
+- `src/patch.*` (tests/patch_test.cpp, with an SM2/3 interpreter): weights are taken at the bind
+  position (the input register), so overlapping ellipsoids add up independently of order;
+  `c200` is the shader's own `def (0, 1, 0, 0)` and never uploaded. Zero constants give
+  bit-identical outputs; with ellipsoids the output equals the original fed p + Σ D·w(p) exactly.
+- `src/deform.*`: lock-free shader table (pointer -> cap, overwritten on each creation, so
+  Shader Loader refreshes need no reset); per-draw lookup through the current render pass;
+  constants uploaded only when they change; `SetVertexShaderConstantF` (slot 94) is hooked to
+  detect foreign writes into c201+ (none measured).
+- Measured (tests/selftest/deform.txt): 129 of 129 skinned shaders patched and accepted by DXVK,
+  caps 6 to 8, 112 shader-model-1 shaders left alone; 14 records on the player's and Veronica's
+  torso, body and armor meshes; 46 uploads per frame; 6.94 ms mean frame time headless
+  (no unpatched baseline yet).

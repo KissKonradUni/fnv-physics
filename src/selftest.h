@@ -23,6 +23,13 @@
 //                       their limit, or when no region is simulated
 //   weaponswing <deg>   force the player's holstered weapon to swing (off: simulate again)
 //   checkweapon         fail unless the engine carried our weapon rotation into the pose
+//   deform [records|none]  log the GPU deformation (shader outcomes, last frame's draws,
+//                       every simulated mesh and its bindings); fail when nothing was patched,
+//                       the device refused a patched shader or someone else wrote our
+//                       constants; `records`: fail without draws that got ellipsoids, `none`:
+//                       fail with any
+//   upload on|off       per-draw ellipsoid constants (off: every draw gets zeros)
+//   frametime <ms>      log present-to-present times over that window (mean, median, p99)
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.
 #pragma once

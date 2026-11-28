@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "src/deform.h"
 #include "src/engine.h"
 #include "src/log.h"
 #include "src/scene.h"
@@ -26,6 +27,11 @@ constexpr const char* kTorsoBones[] = {"Spine", "Pelvis", "Neck", "Thigh", "Calf
 constexpr const char* kArmBones[] = {"Clavicle", "UpperArm", "UpArm", "Forearm", "ForeTwist",
                                      "Hand", "Finger"};
 constexpr int kMaxHolsterDepth = 8;
+// GPU deformation records (DESIGN.md §5).
+constexpr uint32_t kMeshRescanFrames = 30;  // new armor shows undeformed for at most this long
+constexpr int kMaxAnchorDepth = 16;          // bone to skin-bone ancestor, at most
+constexpr float kNegligibleDisplacement = 1e-4f;  // units in mesh space: no upload below this
+constexpr float kMinFalloff = 0.05f;         // the shader's pow(0, e) needs e > 0
 
 // Defaults for the installed skeleton (Robert's NVCS-based). Placeholders until tuned in play:
 // gravity is off because the meshes are modelled in their resting, already sagging shape.
@@ -213,7 +219,113 @@ void UpdateWeapon(ActorState& actor, float seconds) {
 
 // --- Actors -----------------------------------------------------------------------------------
 
+void ReleaseMeshes(ActorState& actor) {
+  for (MeshState& mesh : actor.meshes) scene::Release(mesh.geometry);
+  actor.meshes.clear();
+}
+
+// Which of the actor's regions reach this geometry, and through which skin bone.
+std::vector<MeshBinding> BindMesh(const ActorState& actor, uintptr_t geometry, int& skinBones) {
+  std::vector<MeshBinding> out;
+  const std::vector<uintptr_t> bones = scene::SkinBones(geometry);
+  skinBones = int(bones.size());
+  const uintptr_t instance = scene::Get<uintptr_t>(geometry + engine::geometry::kSkinInstance);
+  const uintptr_t data = scene::Get<uintptr_t>(instance + engine::skin::kInstanceData);
+  const uintptr_t boneData = scene::Get<uintptr_t>(data + engine::skin::kDataBoneData);
+  if (bones.empty() || !boneData) return out;
+  for (int r = 0; r < int(actor.regions.size()); ++r) {
+    std::vector<uintptr_t> path;  // B and its ancestors below A, bottom first
+    int index = -1;
+    for (uintptr_t node = actor.regions[r].bone; node && path.size() < kMaxAnchorDepth;
+         node = scene::Get<uintptr_t>(node + engine::av::kParent)) {
+      const auto found = std::find(bones.begin(), bones.end(), node);
+      if (found != bones.end()) {
+        index = int(found - bones.begin());
+        break;
+      }
+      path.push_back(node);
+    }
+    if (index < 0) continue;  // feet, head: none of B's ancestors is a skin bone
+    // SkinBoneData starts with the skin-to-bone transform (NiTransform layout)
+    const Transform skinToBone =
+        scene::Get<Transform>(boneData + uint32_t(index) * engine::skin::kBoneDataSize);
+    if (!(skinToBone.scale > 0) || !Finite(skinToBone.translate)) continue;
+    MeshBinding binding;
+    binding.region = r;
+    binding.anchor = bones[size_t(index)];
+    binding.meshFromAnchor = skinToBone.Inverted();
+    binding.chain.assign(path.rbegin(), path.rend());
+    out.push_back(std::move(binding));
+  }
+  return out;
+}
+
+// Lists the actor's skinned geometries again (equipment changes) and rebinds them.
+void ScanMeshes(ActorState& actor) {
+  std::vector<MeshState> meshes;
+  for (uintptr_t geometry : scene::SkinnedGeometries(actor.root)) {
+    const auto found = std::find_if(actor.meshes.begin(), actor.meshes.end(),
+                                    [&](const MeshState& m) { return m.geometry == geometry; });
+    MeshState mesh;
+    if (found != actor.meshes.end()) {
+      mesh = std::move(*found);
+      found->geometry = 0;  // moved: not released below
+    } else {
+      mesh.geometry = geometry;
+      mesh.name = scene::Name(geometry);
+      scene::Hold(geometry);
+    }
+    mesh.bindings = BindMesh(actor, geometry, mesh.skinBones);
+    meshes.push_back(std::move(mesh));
+  }
+  ReleaseMeshes(actor);  // the ones that are gone
+  actor.meshes = std::move(meshes);
+  actor.meshScanFrame = g_frame;
+}
+
+// This frame's constants for each mesh of the actor that a moving region reaches.
+void BuildRecords(ActorState& actor, std::vector<deform::Record>& records, Stats& stats) {
+  struct Item {
+    patch::EllipsoidConstants constants;
+    float size;
+  };
+  std::vector<Item> items;
+  for (MeshState& mesh : actor.meshes) {
+    mesh.active = 0;
+    items.clear();
+    for (const MeshBinding& binding : mesh.bindings) {
+      const RegionState& region = actor.regions[size_t(binding.region)];
+      if (!region.bone) continue;
+      const RegionDef& def = g_profile.groups[region.group].regions[region.region];
+      if (def.shape.strength == 0) continue;
+      // the rest chain from A down to B, from the live local transforms (soft-body bones are
+      // not animated); never through world space (float precision, CLAUDE.md)
+      Transform chain;
+      for (uintptr_t node : binding.chain)
+        chain = chain * scene::Get<Transform>(node + engine::av::kLocalRotate);
+      const soft::MeshEllipsoid ellipsoid =
+          soft::InMesh(def.shape, region.axes, binding.meshFromAnchor * chain, region.localOffset);
+      const float size = Length(ellipsoid.displacement);
+      if (!(size >= kNegligibleDisplacement) || !Finite(ellipsoid.map.offset)) continue;
+      items.push_back({patch::Pack(ellipsoid.map, ellipsoid.displacement,
+                                   std::max(ellipsoid.falloff, kMinFalloff)),
+                       size});
+    }
+    if (items.empty()) continue;
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.size > b.size; });
+    deform::Record& record = records.emplace_back();
+    record.geometry = mesh.geometry;
+    record.count = std::min(int(items.size()), patch::kMaxEllipsoids);
+    for (int k = 0; k < record.count; ++k) record.ellipsoids[k] = items[size_t(k)].constants;
+    mesh.active = record.count;
+    ++stats.records;
+    stats.ellipsoids += record.count;
+  }
+  stats.meshes += int(actor.meshes.size());
+}
+
 void Drop(ActorState& actor) {
+  ReleaseMeshes(actor);
   RestoreWeapon(actor.weapon);
   scene::Release(actor.root);
   actor.root = 0;
@@ -313,6 +425,9 @@ ActorState* Track(const Candidate& candidate) {
                       engine::actorBase::kFlagFemale) != 0;
     }
     Bind(actor);
+    ScanMeshes(actor);
+  } else if (g_frame - actor.meshScanFrame >= kMeshRescanFrames) {
+    ScanMeshes(actor);
   }
   return &actor;
 }
@@ -338,7 +453,9 @@ void Update() {
   // state is kept: the Pip-Boy must not reset every region.
   if (g_settings.enabled && engine::GameMenuOpen())
     for (ActorState& actor : g_actors) actor.seenFrame = g_frame;
+  if (!g_settings.enabled) deform::ClearRecords();
   if (g_settings.enabled && !engine::GameMenuOpen()) {
+    std::vector<deform::Record>& records = deform::BeginRecords();
     const std::vector<Candidate> candidates = Candidates();
     for (const Candidate& candidate : candidates) {
       ActorState* actor = Track(candidate);
@@ -357,9 +474,11 @@ void Update() {
         stats.substeps += region.lastStep.substeps;
         stats.resets += region.lastStep.reset;
       }
+      BuildRecords(*actor, records, stats);
       if (!g_noWeapon) UpdateWeapon(*actor, stats.seconds);
     }
     g_boundVersion = g_profileVersion;
+    deform::CommitRecords();
   }
   // actors no longer simulated give everything back
   for (auto it = g_actors.begin(); it != g_actors.end();) {
@@ -414,6 +533,7 @@ void FrameEnd() {
 }
 
 void Forget() {
+  deform::ClearRecords();
   for (ActorState& actor : g_actors) Drop(actor);
   g_actors.clear();
   PHYS_LOG("world: state cleared");

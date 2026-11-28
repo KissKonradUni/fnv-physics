@@ -13,3 +13,7 @@ target_include_directories(sm3_test PRIVATE ${ROOT})
 
 add_executable(physics_test physics_test.cpp ${ROOT}/src/softbody.cpp)
 target_include_directories(physics_test PRIVATE ${ROOT})
+
+add_executable(patch_test patch_test.cpp ${ROOT}/src/patch.cpp ${ROOT}/src/sm3.cpp
+               ${ROOT}/src/softbody.cpp)
+target_include_directories(patch_test PRIVATE ${ROOT})

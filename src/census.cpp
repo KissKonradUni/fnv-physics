@@ -84,7 +84,7 @@ GeometryRecord Describe(uintptr_t geometry) {
 
 }  // namespace
 
-void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens) {
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int) {
   ShaderRecord record;
   record.info = sm3::Parse(tokens);
   record.hash = record.info.tokens ? sm3::Hash(tokens, record.info.tokens) : 0;

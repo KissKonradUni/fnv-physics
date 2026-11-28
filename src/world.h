@@ -99,6 +99,23 @@ struct WeaponState {
   soft::Particle particle;
 };
 
+// A skinned geometry of a simulated actor and the regions that reach it (DESIGN.md §5): each
+// region's bone B resolves to the nearest ancestor-or-self A that the geometry is skinned to.
+struct MeshBinding {
+  int region = -1;              // index into ActorState::regions
+  uintptr_t anchor = 0;         // A, a skin bone of the geometry
+  Transform meshFromAnchor;     // A's skin-to-bone, inverted: A's bind frame in mesh space
+  std::vector<uintptr_t> chain;  // the nodes below A down to B, top first (empty: A is B)
+};
+
+struct MeshState {
+  uintptr_t geometry = 0;  // held
+  std::string name;
+  int skinBones = 0;
+  std::vector<MeshBinding> bindings;
+  int active = 0;          // ellipsoids in this frame's record
+};
+
 struct ActorState {
   uint32_t refId = 0;
   uintptr_t ref = 0, root = 0;  // root held while cached
@@ -107,6 +124,8 @@ struct ActorState {
   float distance = 0;
   uint32_t seenFrame = 0;
   std::vector<RegionState> regions;
+  std::vector<MeshState> meshes;
+  uint32_t meshScanFrame = 0;   // when the skinned geometries were last listed
   WeaponState weapon;
 };
 
@@ -115,6 +134,7 @@ const std::vector<ActorState>& Actors();
 struct Stats {
   float seconds = 0;          // simulated frame time
   int actors = 0, regions = 0, substeps = 0, resets = 0;
+  int meshes = 0, records = 0, ellipsoids = 0;  // GPU deformation records this frame
   float cpuMicroseconds = 0;
 };
 const Stats& LastStats();

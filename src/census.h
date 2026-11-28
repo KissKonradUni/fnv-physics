@@ -9,7 +9,7 @@ struct IDirect3DVertexShader9;
 namespace phys::census {
 
 // d3d9hook listener callbacks
-void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens);
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids);
 void OnShaderSet(IDirect3DVertexShader9* shader);
 void OnDraw(uint32_t primitives);
 

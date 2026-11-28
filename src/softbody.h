@@ -47,6 +47,19 @@ UnitMap MakeUnitMap(const Shape& shape, const Transform& parentToSpace);
 // and outside. This is the reference the GPU patch reproduces.
 float Weight(const UnitMap& map, const Vec3& point, float falloff);
 
+// One ellipsoid as a skinned mesh sees it (DESIGN.md §5): the unit map and the displacement in
+// the mesh's bind space, which is where the GPU patch evaluates them. `boneToMesh` is the
+// region bone's frame in that space (skin-to-bone of the skin bone the region hangs from,
+// inverted, after the rest chain down to the region bone); `axes` the shape's parent axes in
+// the bone's frame; `boneOffset` the particle's offset in the bone's frame (LocalOffset).
+struct MeshEllipsoid {
+  UnitMap map;
+  Vec3 displacement;  // strength already applied
+  float falloff = 1;
+};
+MeshEllipsoid InMesh(const Shape& shape, const Mat3& axes, const Transform& boneToMesh,
+                     const Vec3& boneOffset);
+
 // --- Dynamics -------------------------------------------------------------------------------
 
 struct Dynamics {

@@ -1,0 +1,61 @@
+// GPU deformation, game side (DESIGN.md §5): patches skinned vertex shaders as the device
+// creates them, tracks the bound shader, and before each draw with a patched shader uploads the
+// ellipsoid constants of the geometry being drawn (zeros for anything else, for which the
+// patched shader is an exact identity). The constants come from per-frame records that
+// world::Update builds.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "src/patch.h"
+
+struct IDirect3DDevice9;
+struct IDirect3DVertexShader9;
+
+namespace phys::deform {
+
+// One skinned geometry's ellipsoids this frame, largest displacement first; entries past
+// `count` are zero.
+struct Record {
+  uintptr_t geometry = 0;
+  int count = 0;
+  patch::EllipsoidConstants ellipsoids[patch::kMaxEllipsoids];
+};
+
+// Main thread, once per frame: fill the vector returned by BeginRecords, then CommitRecords.
+std::vector<Record>& BeginRecords();
+void CommitRecords();
+// Loads and exits: no record may point at a geometry the world no longer holds.
+void ClearRecords();
+
+struct Settings {
+  bool upload = true;   // false: every draw gets zeros (the patched shaders stay in place)
+};
+Settings& ActiveSettings();
+// Patching happens at shader creation, before the menu exists: FNV_PHYSICS_PATCH=0 creates
+// every shader unpatched for the whole run (frame-time comparison, bisection).
+bool PatchingEnabled();
+
+struct Stats {
+  // shader creation, since start
+  int outcomes[patch::kOutcomes] = {};
+  int refused = 0;          // the device rejected a patched stream (created unpatched)
+  int lowestCap = 0, highestCap = 0;
+  // the last complete frame
+  uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, foreignWrites = 0;
+  uint32_t records = 0, ellipsoids = 0;
+};
+const Stats& LastStats();
+void FrameEnd();  // kMessage_OnFramePresent: rolls the per-frame counters
+
+// d3d9hook listener callbacks
+int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out);
+void OnShaderCreated(IDirect3DVertexShader9* shader, int ellipsoids);
+void OnShaderSet(IDirect3DVertexShader9* shader);
+void BeforeDraw(IDirect3DDevice9* device);
+void OnConstantsSet(uint32_t start, uint32_t count);
+void AfterReset();
+// Shader Loader's SL_ShaderRefresh: shaders are recreated (each creation updates the table).
+void OnShaderRefresh();
+
+}  // namespace phys::deform

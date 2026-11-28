@@ -5,6 +5,7 @@
 #include <d3d9.h>
 
 #include <cstring>
+#include <vector>
 
 #include "src/d3d9_slots.h"
 #include "src/iat.h"
@@ -65,6 +66,8 @@ using DrawPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMIT
                                                     UINT);
 using DrawIndexedPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE,
                                                            INT, UINT, UINT, UINT, UINT);
+using SetVertexShaderConstantFFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT,
+                                                                const float*, UINT);
 using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 using BeginSceneFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*);
 struct DeviceOriginals {
@@ -74,6 +77,7 @@ struct DeviceOriginals {
   SetVertexShaderFn setVertexShader;
   DrawPrimitiveFn drawPrimitive;
   DrawIndexedPrimitiveFn drawIndexedPrimitive;
+  SetVertexShaderConstantFFn setVertexShaderConstantF;
 };
 Tables<DeviceOriginals> g_deviceTables;
 
@@ -92,10 +96,34 @@ HRESULT STDMETHODCALLTYPE BeginSceneHook(IDirect3DDevice9* self) {
 
 HRESULT STDMETHODCALLTYPE CreateVertexShaderHook(IDirect3DDevice9* self, const DWORD* function,
                                                  IDirect3DVertexShader9** shader) {
-  const HRESULT result = g_deviceTables.Of(self)->createVertexShader(self, function, shader);
+  const CreateVertexShaderFn create = g_deviceTables.Of(self)->createVertexShader;
+  int ellipsoids = 0;
+  HRESULT result = E_FAIL;
+  if (g_listener.patchShader && function && shader) {
+    std::vector<uint32_t> patched;
+    ellipsoids = g_listener.patchShader(reinterpret_cast<const uint32_t*>(function), patched);
+    if (ellipsoids > 0) {
+      result = create(self, reinterpret_cast<const DWORD*>(patched.data()), shader);
+      if (FAILED(result)) {
+        // fail to vanilla: the device refused our stream
+        static int logged = 0;
+        if (logged++ < 8)
+          PHYS_LOG("d3d9: patched vertex shader refused (%08lX); created unpatched",
+                   static_cast<unsigned long>(result));
+        ellipsoids = 0;
+      }
+    }
+  }
+  if (ellipsoids == 0) result = create(self, function, shader);
   if (SUCCEEDED(result) && shader && *shader && g_listener.shaderCreated)
-    g_listener.shaderCreated(*shader, reinterpret_cast<const uint32_t*>(function));
+    g_listener.shaderCreated(*shader, reinterpret_cast<const uint32_t*>(function), ellipsoids);
   return result;
+}
+
+HRESULT STDMETHODCALLTYPE SetVertexShaderConstantFHook(IDirect3DDevice9* self, UINT start,
+                                                       const float* data, UINT count) {
+  if (g_listener.constantsSet) g_listener.constantsSet(start, count);
+  return g_deviceTables.Of(self)->setVertexShaderConstantF(self, start, data, count);
 }
 
 HRESULT STDMETHODCALLTYPE SetVertexShaderHook(IDirect3DDevice9* self,
@@ -106,14 +134,14 @@ HRESULT STDMETHODCALLTYPE SetVertexShaderHook(IDirect3DDevice9* self,
 
 HRESULT STDMETHODCALLTYPE DrawPrimitiveHook(IDirect3DDevice9* self, D3DPRIMITIVETYPE type,
                                             UINT start, UINT primitives) {
-  if (g_listener.beforeDraw) g_listener.beforeDraw(primitives);
+  if (g_listener.beforeDraw) g_listener.beforeDraw(self, primitives);
   return g_deviceTables.Of(self)->drawPrimitive(self, type, start, primitives);
 }
 
 HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveHook(IDirect3DDevice9* self, D3DPRIMITIVETYPE type,
                                                    INT baseVertex, UINT minIndex, UINT vertices,
                                                    UINT startIndex, UINT primitives) {
-  if (g_listener.beforeDraw) g_listener.beforeDraw(primitives);
+  if (g_listener.beforeDraw) g_listener.beforeDraw(self, primitives);
   return g_deviceTables.Of(self)->drawIndexedPrimitive(self, type, baseVertex, minIndex, vertices,
                                                        startIndex, primitives);
 }
@@ -136,6 +164,9 @@ void PatchDevice(IDirect3DDevice9* device) {
   originals->drawIndexedPrimitive = reinterpret_cast<DrawIndexedPrimitiveFn>(
       PatchSlot(vtable, d3d9slot::kDrawIndexedPrimitive,
                 reinterpret_cast<void*>(&DrawIndexedPrimitiveHook)));
+  originals->setVertexShaderConstantF = reinterpret_cast<SetVertexShaderConstantFFn>(
+      PatchSlot(vtable, d3d9slot::kSetVertexShaderConstantF,
+                reinterpret_cast<void*>(&SetVertexShaderConstantFHook)));
   PHYS_LOG("d3d9: device %p hooked (vtable %p)", static_cast<void*>(device),
            static_cast<void*>(vtable));
 }
@@ -230,5 +261,12 @@ bool Install(const Listener& listener) {
 }
 
 IDirect3DDevice9* Device() { return g_device; }
+
+long SetVertexConstants(IDirect3DDevice9* device, uint32_t start, const float* data,
+                        uint32_t count) {
+  const DeviceOriginals* originals = device ? g_deviceTables.Of(device) : nullptr;
+  if (!originals || !originals->setVertexShaderConstantF) return E_FAIL;
+  return originals->setVertexShaderConstantF(device, start, data, count);
+}
 
 }  // namespace phys::d3d9hook

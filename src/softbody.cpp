@@ -54,6 +54,15 @@ UnitMap MakeUnitMap(const Shape& shape, const Transform& parentToSpace) {
   return map;
 }
 
+MeshEllipsoid InMesh(const Shape& shape, const Mat3& axes, const Transform& boneToMesh,
+                     const Vec3& boneOffset) {
+  MeshEllipsoid out;
+  out.map = MakeUnitMap(shape, boneToMesh * Transform{axes, {}, 1});
+  out.displacement = boneToMesh.ApplyDirection(boneOffset) * shape.strength;
+  out.falloff = shape.falloff;
+  return out;
+}
+
 float Weight(const UnitMap& map, const Vec3& point, float falloff) {
   const Vec3 u = map.Apply(point);
   const float t = std::max(1.0f - Dot(u, u), 0.0f);

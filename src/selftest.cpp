@@ -5,12 +5,14 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
 #include "src/census.h"
+#include "src/deform.h"
 #include "src/engine.h"
 #include "src/iat.h"
 #include "src/log.h"
@@ -18,6 +20,7 @@
 #include "src/overlay.h"
 #include "src/paths.h"
 #include "src/report.h"
+#include "src/scene.h"
 #include "src/screenshot.h"
 #include "src/ui.h"
 #include "src/world.h"
@@ -41,13 +44,15 @@ std::vector<std::string> g_lines;
 size_t g_next = 0;
 bool g_active = false, g_finished = false;
 
-enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot, Census, CheckWeapon };
+enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot, Census, CheckWeapon, FrameTime };
 Pending g_pending = Pending::None;
 std::string g_current;  // the command being run, for messages
 ULONGLONG g_deadline = 0, g_until = 0;
 uint32_t g_target = 0, g_menuTicks = 0, g_calmFrames = 0, g_dismissed = 0;
 ULONGLONG g_quietSince = 0, g_lastDismiss = 0;
 bool g_shotDone = false, g_shotOk = false;
+std::vector<double> g_frameMs;  // present-to-present times of the `frametime` window
+LARGE_INTEGER g_lastPresent{};
 std::string g_shotPath, g_shotDetail;
 
 void Finish(const std::string& result) {
@@ -202,6 +207,48 @@ void StartCommand(const std::string& line) {
     if (broken) return Fail(std::to_string(broken) + " regions with non-finite offsets");
     if (outside) return Fail(std::to_string(outside) + " regions outside their limit");
     Done(std::to_string(regions) + " regions, largest offset " + std::to_string(largest));
+  } else if (verb == "deform") {
+    const deform::Stats& d = deform::LastStats();
+    const world::Stats& w = world::LastStats();
+    std::string outcomes;
+    for (int i = 0; i < patch::kOutcomes; ++i)
+      if (d.outcomes[i])
+        outcomes += std::string(outcomes.empty() ? "" : ", ") + patch::Describe(patch::Outcome(i)) +
+                    " " + std::to_string(d.outcomes[i]);
+    PHYS_LOG("selftest: deform shaders: %s; refused %d; caps %d..%d; patching %s", outcomes.c_str(),
+             d.refused, d.lowestCap, d.highestCap, deform::PatchingEnabled() ? "on" : "off");
+    PHYS_LOG("selftest: deform last frame: %u patched draws, %u with a record, %u uploads, %u "
+             "foreign writes; %u records, %u ellipsoids; %d meshes of simulated actors",
+             d.patchedDraws, d.recordDraws, d.uploads, d.foreignWrites, d.records, d.ellipsoids, w.meshes);
+    for (const world::ActorState& actor : world::Actors())
+      for (const world::MeshState& mesh : actor.meshes) {
+        std::string bindings;
+        for (const world::MeshBinding& b : mesh.bindings) {
+          const world::RegionState& region = actor.regions[size_t(b.region)];
+          bindings += " " + world::ActiveProfile().groups[region.group].regions[region.region].bone +
+                      "->" + scene::Name(b.anchor) + "(+" + std::to_string(b.chain.size()) + ")";
+        }
+        PHYS_LOG("selftest: deform %08X %s: %d skin bones, %d active,%s", actor.refId,
+                 mesh.name.c_str(), mesh.skinBones, mesh.active, bindings.c_str());
+      }
+    const int patched = d.outcomes[int(patch::Outcome::kPatched)];
+    if (deform::PatchingEnabled() && !patched) return Fail("no shader was patched");
+    if (d.refused) return Fail(std::to_string(d.refused) + " patched shaders refused by the device");
+    if (d.foreignWrites)
+      return Fail(std::to_string(d.foreignWrites) + " foreign writes into the ellipsoid constants");
+    if (arg == "records" && (!d.records || !d.recordDraws))
+      return Fail("expected draws with ellipsoid records");
+    if (arg == "none" && d.recordDraws) return Fail("expected no draws with ellipsoid records");
+    Done(std::to_string(patched) + " patched, " + std::to_string(d.recordDraws) + " record draws");
+  } else if (verb == "upload") {
+    deform::ActiveSettings().upload = arg != "off";
+    Done();
+  } else if (verb == "frametime") {
+    g_until = now + std::strtoull(arg.c_str(), nullptr, 10);
+    g_deadline = g_until + kDefaultDeadlineMs;
+    g_frameMs.clear();
+    g_lastPresent.QuadPart = 0;
+    g_pending = Pending::FrameTime;
   } else if (verb == "weaponswing") {
     world::ForceWeaponSwing(arg == "off" ? NAN : std::strtof(arg.c_str(), nullptr));
     Done();
@@ -365,6 +412,22 @@ void Tick() {
           Fail(g_shotDetail);
       }
       break;
+    case Pending::FrameTime:
+      if (now >= g_until) {
+        if (g_frameMs.size() < 10) return Fail("too few frames measured");
+        std::vector<double> sorted = g_frameMs;
+        std::sort(sorted.begin(), sorted.end());
+        double sum = 0;
+        for (double ms : sorted) sum += ms;
+        constexpr double kP99 = 0.99;
+        char text[160];
+        std::snprintf(text, sizeof text, "%zu frames, mean %.3f ms, median %.3f ms, p99 %.3f ms",
+                      sorted.size(), sum / double(sorted.size()), sorted[sorted.size() / 2],
+                      sorted[size_t(double(sorted.size() - 1) * kP99)]);
+        PHYS_LOG("selftest: frame time: %s", text);
+        Done(text);
+      }
+      break;
     case Pending::None: break;
   }
 }
@@ -374,6 +437,14 @@ void Present(bool loading) {
   const bool busy = loading || engine::MenuVisible(engine::kMenuLoading) ||
                     engine::MenuVisible(engine::kMenuStart);
   g_calmFrames = busy ? 0 : g_calmFrames + 1;
+  if (g_pending == Pending::FrameTime) {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    if (g_lastPresent.QuadPart)
+      g_frameMs.push_back(double(now.QuadPart - g_lastPresent.QuadPart) * 1e3 / double(frequency.QuadPart));
+    g_lastPresent = now;
+  }
   if (g_pending == Pending::CheckWeapon && !g_shotDone) {
     world::WeaponCheck check;
     g_shotDone = true;
