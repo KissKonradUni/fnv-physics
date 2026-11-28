@@ -153,3 +153,28 @@ docs/shader-census.md has the numbers.
   height / 1200 (19 px at 1440 lines, 14 px at 1080), times a UI scale slider in the Status
   tab (0.6 to 2.0, session only until the config file exists in M5). ImGui 1.93 rasterizes
   fonts at any size, so one TTF load serves every scale.
+
+## 2026-11-28 — Soft-body solver (M3, out of game)
+
+`src/softbody.*`, tested by `tests/physics_test.cpp` (plots in `build/native/plots/`).
+- **Verlet after Pezzza's VerletSFML** (MIT, read for reference, not copied): position and
+  previous position, no stored velocity; constraints project the position only. The game's
+  variable frame time is split into equal substeps (at most 1/240 s, at most 32), with
+  time-corrected Verlet across changing step lengths; frames above 0.1 s are hitches and
+  are clamped. VATS and pauses come in through the game's scaled frame time.
+- **The offset from the target is simulated, not the world position:** a world-space spring
+  lags `2ζv/ω` behind anything moving at constant speed. Only the target's acceleration,
+  gravity and the anchor's turning drive the offset. Parameters are physical: frequency (Hz),
+  damping ratio, gravity scale, inertia, lever and rotation scale, limit ellipsoid.
+- **Turning (owner):** the target is a world point, so turning moves it on a circle; the offset
+  is kept in world axes. A `lever` adds rotational inertia (`α × r + ω × (ω × r)`).
+  Damping acts on velocity *relative to the turning body*, and the acceleration estimate is
+  carried forward by the frame's rotation and low-passed in the anchor's frame. Before those
+  two fixes a steady turn dragged the region sideways by 22% of its outward offset; now about
+  2%, and the outward offset matches `ω²r / (ω_s² − ω²)` within 0.1%.
+- **Float quantization** at world scale (0.008 units at y ≈ 1e5) turned out harmless:
+  0.0015 units of noise, because the spring filters it. The acceleration low-pass (25 ms) stays
+  for frame-rate consistency: the 30 fps error against a 1000 fps reference fell from 7.5% to
+  1.5% (60 fps: 0.9%, jittered 25-200 fps: 1.4%).
+- **The falloff is never evaluated in world space** (weights off by 0.004 there): the GPU works
+  in each mesh's bind space.

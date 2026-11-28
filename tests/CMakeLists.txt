@@ -10,3 +10,6 @@ add_link_options(-fsanitize=address,undefined)
 
 add_executable(sm3_test sm3_test.cpp ${ROOT}/src/sm3.cpp)
 target_include_directories(sm3_test PRIVATE ${ROOT})
+
+add_executable(physics_test physics_test.cpp ${ROOT}/src/softbody.cpp)
+target_include_directories(physics_test PRIVATE ${ROOT})
