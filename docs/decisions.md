@@ -106,3 +106,21 @@ before WinMain reads the INIs, so in self-test runs the plugin swaps the exe's
 run, so the test size can never be written into the owner's profile INIs. Rejected: a modlink
 test profile (switching redeploys, and a crash would leave the owner on it); editing the
 profile INIs (the owner's files).
+
+## 2026-11-28 — M1 census results and the choices they settle
+
+docs/shader-census.md has the numbers.
+- **Device hook:** the exe's `GetProcAddress` import, wrapping `Direct3DCreate9(Ex)`, then
+  vtable slots of the interface and the device. The exe imports nothing from d3d9 but
+  `D3DPERF_SetOptions`, so an import hook of `Direct3DCreate9` itself was not possible.
+  Rejected: creating a throwaway device at load to find the vtable (a second Vulkan device
+  under DXVK at start-up).
+- **Patch form:** straight-line code (no `loop`/`rep`): every skinned shader is `vs_2_0`
+  without flow control, with room for 5 to 18 ellipsoids. Per-shader cap `min(room, 8)`.
+- **Constants from c200:** skinned shaders read at most up to about c118 (relative bone
+  palettes from bases c14 to c64, 18 bones at most); non-skinned ones at most c45.
+- **Per-draw identity through the current render pass works** for every actor skinned draw.
+  Skinned-shader draws of unskinned world geometry get zeros (identity).
+- **Console results are not trusted:** xNVSE returns the game's `Script::Run` result, false
+  for working `load` and `ToggleFirstPerson` lines. Self-tests check effects.
+- **Third person in tests through JIP LN's `ToggleFirstPerson 0`.**

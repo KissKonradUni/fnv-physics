@@ -1,2 +1,8 @@
+# Windows plugin sources use the clang-cl build; native tests use the host build.
 CompileFlags:
   CompilationDatabase: build/win
+---
+If:
+  PathMatch: tests/.*
+CompileFlags:
+  CompilationDatabase: build/native

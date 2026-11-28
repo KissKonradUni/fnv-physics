@@ -133,9 +133,11 @@ captures/          self-test screenshots and logs (gitignored)
 - Keep `docs/decisions.md` current: what was chosen, why, what was rejected.
 - When stuck on an environment issue for more than a few attempts, stop and write down
   what was tried instead of trying random variations.
-- The owner judges pictures and feel by eye; image metrics are information only. The agent
-  may judge its own debugging screenshots. Ask before anything that changes how the game
-  looks for the owner outside the mod's own effect.
+- **Visual and feel tests are the owner's.** Physics needs motion, so still screenshots show
+  little: the agent's self-tests verify numbers and invariants (census counts, particle
+  offsets and limits, zero-displacement identity, clean logs) and use screenshots only as a
+  sanity check that nothing broke. Hand every visible change to the owner to try in play.
+  Ask before anything that changes how the game looks outside the mod's own effect.
 - Use the owner's writing style for docs and commit messages (commits: English, past tense,
   sentence case, ending with a full stop, specific).
 - Commit at least once per milestone, after its checks pass. A `Co-Authored-By` trailer is
@@ -148,7 +150,8 @@ captures/          self-test screenshots and logs (gitignored)
 - **Argument evaluation order:** MSVC evaluates arguments right to left;
   `Helper(obj->Get(&p), p)` reads `p` before it is filled.
 - **Console script lines** sent through xNVSE are compiled as scripts: `;` starts a comment
-  even inside quotes, and a failed compile still reports success.
+  even inside quotes. The call's result is the game's `Script::Run` result and means nothing
+  (true on a failed compile, false on working commands such as `load`): check effects.
 - **Locale:** the host uses a decimal comma (hu_HU). Use `LC_ALL=C` when a script parses
   numbers from `stat`, `time`, `$EPOCHREALTIME` and the like.
 - **Headless runs are fast** (hundreds of fps): waits that must cover animations are in

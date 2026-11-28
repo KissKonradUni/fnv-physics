@@ -9,11 +9,13 @@
 #include <string>
 #include <vector>
 
+#include "src/census.h"
 #include "src/engine.h"
 #include "src/iat.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
 #include "src/paths.h"
+#include "src/report.h"
 #include "src/screenshot.h"
 
 namespace phys::selftest {
@@ -35,7 +37,7 @@ std::vector<std::string> g_lines;
 size_t g_next = 0;
 bool g_active = false, g_finished = false;
 
-enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot };
+enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot, Census };
 Pending g_pending = Pending::None;
 std::string g_current;  // the command being run, for messages
 ULONGLONG g_deadline = 0, g_until = 0;
@@ -74,11 +76,10 @@ bool Console(const std::string& line) {
     Fail("';' would start a comment in a console script line");
     return false;
   }
-  // A compile failure still reports success: the return value only covers the call itself.
-  if (!g_console->RunScriptLine(line.c_str(), nullptr)) {
-    Fail("console rejected the line");
-    return false;
-  }
+  // The result is the game's Script::Run result and does not track success (true on a failed
+  // compile, false on working commands): logged, never trusted. Checks look at effects.
+  if (!g_console->RunScriptLine(line.c_str(), nullptr))
+    PHYS_LOG("selftest: (console reported false for \"%s\")", line.c_str());
   return true;
 }
 
@@ -101,6 +102,8 @@ void StartCommand(const std::string& line) {
     g_pending = Pending::Dismiss;
   } else if (verb == "load") {
     if (arg.empty()) return Fail("load needs a save name");
+    if (arg.find(';') != std::string::npos) return Fail("';' in a save name");
+    // the outcome is checked by waitload (see Console about the result)
     if (Console("load " + arg)) Done();
   } else if (verb == "waitload") {
     g_target = arg.empty() ? kDefaultCalmFrames : uint32_t(std::strtoul(arg.c_str(), nullptr, 10));
@@ -119,6 +122,21 @@ void StartCommand(const std::string& line) {
     g_shotPath = g_out + "\\shots\\" + arg + ".bmp";
     g_shotDone = false;
     g_pending = Pending::Shot;
+  } else if (verb == "shaders") {
+    if (census::WriteShaders(g_out + "\\shaders.tsv"))
+      Done();
+    else
+      Fail("cannot write shaders.tsv");
+  } else if (verb == "census") {
+    const uint32_t frames = uint32_t(std::strtoul(arg.c_str(), nullptr, 10));
+    if (!frames) return Fail("census needs a frame count");
+    census::StartDraws(frames);
+    g_pending = Pending::Census;
+  } else if (verb == "actors") {
+    if (report::WriteActors(g_out + "\\actors.txt"))
+      Done();
+    else
+      Fail("cannot write actors.txt");
   } else if (verb == "quit") {
     Finish("ok");
   } else {
@@ -257,6 +275,14 @@ void Tick() {
           Done(g_shotDetail);
         else
           Fail(g_shotDetail);
+      }
+      break;
+    case Pending::Census:
+      if (census::DrawsDone()) {
+        if (census::WriteDraws(g_out + "\\draws.tsv"))
+          Done();
+        else
+          Fail("cannot write draws.tsv");
       }
       break;
     case Pending::None: break;

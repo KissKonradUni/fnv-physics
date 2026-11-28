@@ -1,6 +1,8 @@
 // fnv_physics: xNVSE plugin entry points and the message dispatcher (DESIGN.md §3).
 #include <windows.h>
 
+#include "src/census.h"
+#include "src/d3d9_hooks.h"
 #include "src/engine.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
@@ -23,7 +25,10 @@ void OnMessage(NVSEMessagingInterface::Message* message) {
     case NVSEMessagingInterface::kMessage_OnFramePresent: {
       const bool loading = message->data && *static_cast<const int*>(message->data) != 0;
       phys::g_frame = phys::g_frame + 1;
-      if (g_selftest) phys::selftest::Present(loading);
+      if (g_selftest) {
+        phys::census::OnPresent();
+        phys::selftest::Present(loading);
+      }
       break;
     }
     case NVSEMessagingInterface::kMessage_DeferredInit:
@@ -73,6 +78,14 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
   PHYS_LOG("load: device %p", static_cast<void*>(phys::engine::Device()));
   messaging->RegisterListener(nvse->GetPluginHandle(), "NVSE", OnMessage);
   g_selftest = phys::selftest::Start(console);
+  // Before the renderer starts: device creation must be seen to patch every shader (M1).
+  phys::d3d9hook::Listener listener;
+  if (g_selftest) {  // the M1 census runs in self-test runs only
+    listener.shaderCreated = &phys::census::OnShaderCreated;
+    listener.shaderSet = &phys::census::OnShaderSet;
+    listener.beforeDraw = &phys::census::OnDraw;
+  }
+  phys::d3d9hook::Install(listener);
   PHYS_LOG("loaded%s", g_selftest ? " (self-test)" : "");
   return true;
 }

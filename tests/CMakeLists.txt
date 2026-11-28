@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.25)
+# Native unit tests (host compiler) of the platform-independent parts of the plugin.
+project(fnv_physics_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+add_compile_options(-Wall -Wextra -Werror -fsanitize=address,undefined)
+add_link_options(-fsanitize=address,undefined)
+
+add_executable(sm3_test sm3_test.cpp ${ROOT}/src/sm3.cpp)
+target_include_directories(sm3_test PRIVATE ${ROOT})

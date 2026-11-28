@@ -1,0 +1,15 @@
+# M1 census, read-only: shader budget at the main menu and after a load, skinned draws traced
+# to geometry and actor, and the actors' bones. Third person through JIP's ToggleFirstPerson.
+waitmenu
+dismiss
+shaders
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+wait 2000
+shot third
+census 120
+actors
+shaders
+quit

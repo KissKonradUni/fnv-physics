@@ -10,6 +10,10 @@
 //   wait <ms>           wall-clock wait
 //   con <line>          a console line (no ';': it starts a comment in console scripts)
 //   shot <name>         screenshot of the next presented frame
+//   shaders             write shaders.tsv: every vertex shader created so far (M1 census)
+//   census <frames>     trace skinned draws to geometry and actor over that many frames,
+//                       then write draws.tsv
+//   actors              write actors.txt: player and high-process actors, bones, skins
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.
 #pragma once

@@ -107,8 +107,9 @@ That is about 9 instructions (12 slots, `pow` takes 3) and 4 constant registers 
 ellipsoid, plus one register of constants (0, 1). Each instruction reads at most one constant register (the
 conservative `vs_2_0` rule), and no `_sat` modifier is used. With zero constants the
 result is exactly `v_pos`, so a patched shader drawing something we do not deform is
-unchanged. Unrolled or `loop aL`/`rep` form, the free constant range and the maximum
-ellipsoid count per draw (target: 6) are chosen from the M1 shader census.
+unchanged. M1 measured the budget (docs/shader-census.md): all 129 skinned shaders are `vs_2_0`
+without flow control, the constants start at **c200**, and the patch is straight-line code
+with a per-shader ellipsoid cap of `min(room, 8)` (room is 5 to 18).
 
 Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same
 falloff gradient can rotate them later.
@@ -134,14 +135,10 @@ falloff gradient can rotate them later.
 
 ### Device access
 
-Patching needs to see shader creation, so the hook must exist before the game creates
-its shaders. In order of preference, decided in M1 by measuring when xNVSE loads us
-relative to device creation:
-
-1. the device already exists at load (`NiDX9Renderer` singleton → device) and shaders are
-   created later: patch its vtable directly;
-2. otherwise wrap device creation (the game's `Direct3DCreate9` import → `CreateDevice`),
-   after auditing NVTF's flip-model path and other D3D9 hooks.
+Patching needs to see shader creation, and M1 showed that the device does not exist at
+plugin load while all 467 vertex shaders are created before the main menu. The game loads
+`D3D9.DLL` itself and resolves `Direct3DCreate9(Ex)` through its `GetProcAddress` import, so
+we hook that import at plugin load and wrap device creation from there (src/d3d9_hooks.*).
 
 Shader names (for the census and the menu) are not visible at the device. They come from
 hashing the bytecode against the game's shader packages, read once on a worker. Not from
@@ -158,8 +155,9 @@ overlay.
   person, shadow included, so it is skipped there) and the process manager's high-process
   actors within a distance (default 4096
   units), closest first, capped (default 16).
-- **Matching:** the actor's skeleton path (race/NPC model data) selects a profile; a group is
-  active when its bones exist in that skeleton and its sex filter (if any) matches.
+- **Matching:** the actor base form's skeleton path selects a profile; NPC base forms hold an
+  empty path (M1), which means the default `characters\_male\skeleton.nif`. A group is active
+  when its bones exist in that skeleton and its sex filter (if any) matches.
 - **Safety:** engine objects kept across frames (bones, geometries) hold a reference
   (NiRefObject count), released on the main thread. Actors are only dereferenced when they
   come from this frame's process list. Records are invalidated by xNVSE load/equip events
@@ -317,11 +315,5 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
 
 ## 10. Open points
 
-1. **Register budget:** free constant range, instruction slots and the ellipsoid cap per
-   draw come from the M1 census. `vs_2_0` shaders near their slot limit get the loop form
-   or stay unpatched. The agent decides from the measurement.
-2. **Device timing:** whether xNVSE loads us before the game creates its shaders (M1).
-   This decides between a direct vtable patch and a creation hook. The agent decides from
-   the measurement, after the hook audit.
-3. **Windows:** DXVK accepts more than native D3D9 validation. The patcher follows the
+1. **Windows:** DXVK accepts more than native D3D9 validation. The patcher follows the
    bytecode specification strictly; the owner checks on Windows when convenient.

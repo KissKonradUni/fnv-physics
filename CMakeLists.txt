@@ -30,11 +30,18 @@ add_library(fnv_physics SHARED
   src/main.cpp
   src/log.cpp
   src/paths.cpp
+  src/census.cpp
+  src/d3d9_hooks.cpp
+  src/d3d9_slots_check.c
   src/iat.cpp
+  src/report.cpp
+  src/scene.cpp
   src/selftest.cpp
+  src/sm3.cpp
   src/screenshot.cpp)
 target_include_directories(fnv_physics PRIVATE ${CMAKE_SOURCE_DIR})
-target_compile_options(fnv_physics PRIVATE /W4 /EHsc /GR- /Oy- /Zc:inline -Wno-unused-parameter)
+target_compile_options(fnv_physics PRIVATE /W4 /Oy- -Wno-unused-parameter
+  $<$<COMPILE_LANGUAGE:CXX>:/EHsc /GR- /Zc:inline>)
 target_link_libraries(fnv_physics PRIVATE kernel32 user32 d3d9)
 set_target_properties(fnv_physics PROPERTIES PREFIX "" OUTPUT_NAME "fnv_physics")
 
