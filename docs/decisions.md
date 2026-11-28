@@ -334,3 +334,12 @@ docs/shader-census.md has the numbers.
   and mirroring are platform independent and tested natively.
 - Not done: "seed from bone" (an ellipsoid's centre is already relative to its bone; a new one
   starts there), "follow" chains, dragging in 3D, per-NPC overrides.
+
+## 2026-11-28 — Inflate stays radial, with wider limits
+
+- Owner: inflate looked small and depended on where the centre sits. Pushing along normals was
+  considered (cracks at hard edges and armor seams) and a fixed-distance push from the centre
+  (still needs the centre inside the body, which is not always possible); the owner kept the
+  current form and asked for more range: inflate ±5 (was ±1), radii up to 80 (was 40).
+- Open, explained to the owner: a loop form of the patch with a per-draw ellipsoid count and
+  CPU culling per mesh, and moving the constant window from c201 to c128.

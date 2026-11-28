@@ -25,6 +25,10 @@ constexpr ImU32 kRestColour = IM_COL32(170, 170, 170, 220);
 constexpr ImU32 kOffsetColour = IM_COL32(255, 230, 120, 255);
 constexpr ImU32 kWeaponColour = IM_COL32(110, 190, 255, 230);
 constexpr int kCircleSegments = 28;
+// Editor ranges (owner, 2026-11-28: inflate ±1 and radii up to 40 were too small). Ctrl+click
+// on a slider still accepts any typed value.
+constexpr float kMinRadius = 0.2f, kMaxRadius = 80.0f;
+constexpr float kMaxInflate = 5.0f;
 constexpr float kPi = 3.14159265f;
 
 bool g_debugView = false;
@@ -287,13 +291,14 @@ void DynamicsEditor(soft::Dynamics& d) {
 void ShapeEditor(soft::Shape& s) {
   Drag3("Centre", s.centre, 0.05f, -30, 30, "%.2f");
   Drag3("Rotation (deg)", s.rotationDegrees, 0.5f, -180, 180, "%.0f");
-  Drag3("Radii", s.radii, 0.05f, 0.2f, 40, "%.2f");
+  Drag3("Radii", s.radii, 0.05f, kMinRadius, kMaxRadius, "%.2f");
   ImGui::SliderFloat("Strength", &s.strength, 0.0f, 2.0f, "%.2f");
   ImGui::SliderFloat("Falloff", &s.falloff, 0.2f, 6.0f, "%.2f");
   ImGui::SetItemTooltip("1 is soft, higher keeps the movement near the centre.");
-  ImGui::SliderFloat("Inflate", &s.inflate, -1.0f, 1.0f, "%.2f");
-  ImGui::SetItemTooltip("Above 0 pushes the surface out from the centre, below 0 pulls it in. "
-                        "Static: the movement adds on top.");
+  ImGui::SliderFloat("Inflate", &s.inflate, -kMaxInflate, kMaxInflate, "%.2f");
+  ImGui::SetItemTooltip("Above 0 pushes the surface out from the centre, below 0 pulls it in; "
+                        "the push peaks at about 0.4 x inflate x radius, part-way out. Static: "
+                        "the movement adds on top. Ctrl+click to type any value.");
 }
 
 }  // namespace
