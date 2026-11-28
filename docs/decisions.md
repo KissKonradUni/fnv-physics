@@ -410,3 +410,8 @@ docs/shader-census.md has the numbers.
   falloff 1.5 (0.5 at falloff 1): part of the surface turns inside out. This is a likely cause
   of the "weird" look the owner saw, and the new ±5 range makes it more likely. Open point.
 - Each instruction reads at most one input register too (vs_2_0's input read port).
+
+## 2026-11-28 — Inflate folds: left as is
+
+- The owner keeps inflate as it is, ±5, no clamp and no warning: folding is visible while
+  tuning and is the user's call. Performance in play: "surprisingly minimal" impact.
