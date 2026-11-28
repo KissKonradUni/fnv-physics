@@ -118,10 +118,19 @@ struct MeshBinding {
   std::vector<uintptr_t> chain;  // the nodes below A down to B, top first (empty: A is B)
 };
 
+// A bounding sphere in a mesh's bind space.
+struct MeshSphere {
+  Vec3 centre;
+  float radius = 0;
+};
+
 struct MeshState {
   uintptr_t geometry = 0;  // held
   std::string name;
   int skinBones = 0;
+  // Each skin bone's vertex bounds in mesh space: an ellipsoid that overlaps none of them
+  // cannot move a vertex of this mesh and is left out (empty: no culling).
+  std::vector<MeshSphere> bounds;
   std::vector<MeshBinding> bindings;
   int active = 0;          // ellipsoids in this frame's record
 };
@@ -145,6 +154,7 @@ struct Stats {
   float seconds = 0;          // simulated frame time
   int actors = 0, regions = 0, substeps = 0, resets = 0;
   int meshes = 0, records = 0, ellipsoids = 0;  // GPU deformation records this frame
+  int culled = 0;                                // ellipsoids left out by the bounds test
   float cpuMicroseconds = 0;
 };
 const Stats& LastStats();

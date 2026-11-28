@@ -343,3 +343,27 @@ docs/shader-census.md has the numbers.
   current form and asked for more range: inflate ±5 (was ±1), radii up to 80 (was 40).
 - Open, explained to the owner: a loop form of the patch with a per-draw ellipsoid count and
   CPU culling per mesh, and moving the constant window from c201 to c128.
+
+## 2026-11-28 — Loop patch, c128 window, per-mesh culling
+
+- **Owner's questions:** what "slots" are, how constants compare to GL uniforms, packing,
+  `vs_3_0`, a compute pre-pass. Answers: slots are the vs_2_0 program-length limit (256) that
+  the game's skinning already mostly fills; constant registers are D3D9's uniforms and cheap to
+  set; packing (quaternions) would trade scarce slots for registers; `vs_3_0` needs `ps_3_0`
+  pixel shaders (every skinned material converted, fog rewritten); D3D9 has no compute or
+  stream-out, and a DXVK/Vulkan pass would need per-actor vertex buffer copies (the D3D11
+  layer was scrapped for that kind of cost). Owner: try the loop, be careful with registers,
+  check c128 for sure, no packing.
+- **Loop form:** the ellipsoid code once inside `loop aL, i0`; the count is set per draw with
+  SetVertexShaderConstantI (hooked too, to notice anyone else writing i0). 19 slots in all
+  instead of 13 per ellipsoid; 25 ellipsoids per draw instead of 4 to 8. Patched shaders that
+  draw something without ellipsoids run no iteration (the unrolled form ran every block on
+  every vertex).
+- **c128 checked:** none of the game's vertex shaders reads c128+ or uses integer constants
+  (the patcher refuses one that does), and over a run (main menu, load, first and third
+  person, the Strip) the highest register anything else wrote was c97. The deform self-test
+  fails if anything else writes c128+ or i0.
+- **Per-mesh culling** by the skin bones' vertex bounds (bone-space spheres in the skin data,
+  carried into mesh space at scan time). On the Strip: 41 meshes get ellipsoids instead of 64,
+  135 ellipsoids per frame instead of 196, 35 float uploads and 44 count uploads per frame.
+- Rejected: `vs_3_0` (pixel shaders and fog), compute/stream-out (not in D3D9), packing.

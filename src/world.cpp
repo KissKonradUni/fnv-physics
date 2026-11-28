@@ -217,6 +217,41 @@ std::vector<MeshBinding> BindMesh(const ActorState& actor, uintptr_t geometry, i
   return out;
 }
 
+// The skin bones' vertex bounds of a geometry in its bind space; empty when the skin data has
+// none (all radii zero) or cannot be read, which turns culling off for it.
+std::vector<MeshSphere> MeshBounds(uintptr_t geometry) {
+  std::vector<MeshSphere> out;
+  const uintptr_t instance = scene::Get<uintptr_t>(geometry + engine::geometry::kSkinInstance);
+  const uintptr_t data = scene::Get<uintptr_t>(instance + engine::skin::kInstanceData);
+  const uintptr_t boneData = scene::Get<uintptr_t>(data + engine::skin::kDataBoneData);
+  const uint32_t count = scene::Get<uint32_t>(data + engine::skin::kDataBoneCount);
+  constexpr uint32_t kMaxBones = 512;  // more means a wrong layout (as in scene::SkinBones)
+  if (!boneData || count > kMaxBones) return out;
+  bool any = false;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uintptr_t entry = boneData + i * engine::skin::kBoneDataSize;
+    const Transform skinToBone = scene::Get<Transform>(entry);
+    const float sphere[4] = {scene::Get<float>(entry + engine::skin::kBoneDataBound),
+                             scene::Get<float>(entry + engine::skin::kBoneDataBound + 4),
+                             scene::Get<float>(entry + engine::skin::kBoneDataBound + 8),
+                             scene::Get<float>(entry + engine::skin::kBoneDataBound + 12)};
+    if (!(skinToBone.scale > 0) || !(sphere[3] >= 0)) return {};
+    MeshSphere bound;
+    bound.centre = skinToBone.Inverted().Apply({sphere[0], sphere[1], sphere[2]});
+    bound.radius = sphere[3] / skinToBone.scale;
+    any |= bound.radius > 0;
+    out.push_back(bound);
+  }
+  return any ? out : std::vector<MeshSphere>{};
+}
+
+bool Reaches(const MeshState& mesh, const Vec3& centre, float radius) {
+  if (mesh.bounds.empty()) return true;
+  for (const MeshSphere& bound : mesh.bounds)
+    if (Length(bound.centre - centre) <= bound.radius + radius) return true;
+  return false;
+}
+
 // Lists the actor's skinned geometries again (equipment changes) and rebinds them.
 void ScanMeshes(ActorState& actor) {
   std::vector<MeshState> meshes;
@@ -230,6 +265,7 @@ void ScanMeshes(ActorState& actor) {
     } else {
       mesh.geometry = geometry;
       mesh.name = scene::Name(geometry);
+      mesh.bounds = MeshBounds(geometry);
       scene::Hold(geometry);
     }
     mesh.bindings = BindMesh(actor, geometry, mesh.skinBones);
@@ -260,14 +296,20 @@ void BuildRecords(ActorState& actor, std::vector<deform::Record>& records, Stats
       Transform chain;
       for (uintptr_t node : binding.chain)
         chain = chain * scene::Get<Transform>(node + engine::av::kLocalRotate);
+      const Transform boneToMesh = binding.meshFromAnchor * chain;
       soft::MeshEllipsoid ellipsoid =
-          soft::InMesh(def->shape, region.axes, binding.meshFromAnchor * chain, region.localOffset);
+          soft::InMesh(def->shape, region.axes, boneToMesh, region.localOffset);
+      // only vertices inside the ellipsoid (at their bind position) move: skip a mesh whose
+      // bones' vertex bounds it does not touch
+      const Vec3& r = def->shape.radii;
+      if (!Reaches(mesh, ellipsoid.centre, std::max({r.x, r.y, r.z}) * boneToMesh.scale)) {
+        ++stats.culled;
+        continue;
+      }
       ellipsoid.falloff = std::max(ellipsoid.falloff, kMinFalloff);
       // the largest move it can cause: the displacement, or the inflate's peak, which is at
       // |u| = 1/√3 for falloff 1 (about 0.385 of the radius)
-      const Vec3& radii = def->shape.radii;
-      const float reach = std::fabs(def->shape.inflate) * kInflatePeak *
-                          std::max({radii.x, radii.y, radii.z});
+      const float reach = std::fabs(def->shape.inflate) * kInflatePeak * std::max({r.x, r.y, r.z});
       const float size = std::max(Length(ellipsoid.displacement), reach);
       if (!(size >= kNegligibleDisplacement) || !Finite(ellipsoid.map.offset)) continue;
       items.push_back({patch::Pack(ellipsoid), size});
@@ -453,6 +495,7 @@ void Update() {
     }
     g_boundVersion = g_profileVersion;
     deform::CommitRecords();
+    deform::CountCulled(uint32_t(stats.culled));
   }
   // actors no longer simulated give everything back
   for (auto it = g_actors.begin(); it != g_actors.end();) {

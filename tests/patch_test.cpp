@@ -57,6 +57,7 @@ struct ShaderOptions {
   int readConstant = -1;    // also read this constant register
   int paddingMovs = 0;      // extra instruction slots
   bool relativeInput = false;  // vs_3_0 only: read v[aL + 0]
+  bool integerConstant = false;  // a defi i3 (the loop needs the integer constants free)
 };
 
 // A skinned shader in the shape of the game's (M1 census): palette index from BLENDINDICES,
@@ -77,6 +78,7 @@ std::vector<uint32_t> MakeShader(const ShaderOptions& o) {
     Dcl(s, kTexCoord, kOutput, 2);
   }
   s.insert(s.end(), {Op(kDef, 5), Dst(kConst, 4), Bits(1), Bits(0), Bits(0), Bits(3)});
+  if (o.integerConstant) s.insert(s.end(), {Op(kDefI, 5), Dst(kConstInt, 3), 1, 0, 1, 0});
   s.insert(s.end(), {kCommentOpcode | (1 << 16), 0xC0FFEE00});
   if (o.skinned) {
     // r0.x = index * 3; a0.x = r0.x; r1.xyz = palette rows · v0; r1.w = 1
@@ -108,6 +110,8 @@ using Vec4 = std::array<float, 4>;
 struct Machine {
   Vec4 r[32]{}, v[16]{}, c[256]{}, o[16]{}, oPos{};
   int a0[4]{};
+  int i[16][4]{};  // integer constants
+  int aL = 0;      // loop counter
 };
 
 const char* g_error = nullptr;
@@ -115,8 +119,12 @@ const char* g_error = nullptr;
 Vec4* Register(Machine& m, uint32_t token, uint32_t relativeToken, Vec4& scratch) {
   int number = int(RegisterNumber(token));
   if (IsRelative(token)) {
-    if (RegisterTypeOf(relativeToken) != kAddr) return g_error = "relative through a non-a0 register", nullptr;
-    number += m.a0[(relativeToken >> 16) & 3];  // the x component's swizzle selects the lane
+    if (RegisterTypeOf(relativeToken) == kAddr)
+      number += m.a0[(relativeToken >> 16) & 3];  // the x component's swizzle selects the lane
+    else if (RegisterTypeOf(relativeToken) == kLoopReg)
+      number += m.aL;
+    else
+      return g_error = "relative through an unknown register", nullptr;
   }
   if (number < 0 || number >= 256) return g_error = "register out of range", nullptr;
   switch (RegisterTypeOf(token)) {
@@ -149,6 +157,11 @@ bool Read(Machine& m, const uint32_t* params, size_t& p, Vec4& out) {
 
 bool Run(const std::vector<uint32_t>& code, Machine& m) {
   g_error = nullptr;
+  struct Loop {
+    size_t body;
+    int remaining, step;
+  };
+  std::vector<Loop> loops;
   size_t i = 1;
   while (code[i] != kEndToken) {
     const uint32_t token = code[i];
@@ -162,6 +175,35 @@ bool Run(const std::vector<uint32_t>& code, Machine& m) {
     if (opcode == kDcl) continue;
     if (opcode == kDef) {
       std::memcpy(m.c[RegisterNumber(code[first])].data(), &code[first + 1], sizeof(Vec4));
+      continue;
+    }
+    if (opcode == kDefI) {
+      std::memcpy(m.i[RegisterNumber(code[first])], &code[first + 1], sizeof m.i[0]);
+      continue;
+    }
+    if (opcode == kLoop) {  // loop aL, i#: count, start, step
+      const int* constant = m.i[RegisterNumber(code[first + 1])];
+      if (constant[0] <= 0) {  // skip to the matching endloop
+        int depth = 1;
+        while (depth > 0 && code[i] != kEndToken) {
+          const uint16_t skipped = OpcodeOf(code[i]);
+          depth += skipped == kLoop ? 1 : skipped == kEndLoop ? -1 : 0;
+          i += 1 + (skipped == kCommentOpcode ? CommentLength(code[i]) : LengthOf(code[i]));
+        }
+        continue;
+      }
+      m.aL = constant[1];
+      loops.push_back({i, constant[0], constant[2]});
+      continue;
+    }
+    if (opcode == kEndLoop) {
+      if (loops.empty()) return g_error = "endloop without loop", false;
+      if (--loops.back().remaining > 0) {
+        m.aL += loops.back().step;
+        i = loops.back().body;
+      } else {
+        loops.pop_back();
+      }
       continue;
     }
     const uint32_t dst = code[first];
@@ -242,11 +284,15 @@ void FillScene(Machine& m, int bone) {
 struct Outputs {
   Vec4 position, texcoord;
 };
+// `loopCount` < 0: as many iterations as ellipsoids.
 bool Execute(const std::vector<uint32_t>& code, bool sm30, const Vec3& p, int bone,
-             const std::vector<patch::EllipsoidConstants>& ellipsoids, Outputs& out) {
+             const std::vector<patch::EllipsoidConstants>& ellipsoids, Outputs& out,
+             int loopCount = -1) {
   Machine m;
   FillScene(m, bone);
   m.v[0] = {p.x, p.y, p.z, 1};
+  const patch::LoopConstant loop = patch::Loop(loopCount < 0 ? int(ellipsoids.size()) : loopCount);
+  std::memcpy(m.i[patch::kLoopConstant], loop.values, sizeof loop.values);
   for (size_t k = 0; k < ellipsoids.size(); ++k)
     for (uint32_t row = 0; row < patch::kRegistersPerEllipsoid; ++row)
       std::memcpy(m.c[patch::kFirstEllipsoid + patch::kRegistersPerEllipsoid * k + row].data(),
@@ -271,14 +317,17 @@ void TestStructure(bool sm30) {
   const std::vector<uint32_t> original = MakeShader({.sm30 = sm30});
   const patch::Result result = patch::Patch(original.data());
   CHECK(result.outcome == patch::Outcome::kPatched, "%s", patch::Describe(result.outcome));
-  CHECK(result.ellipsoids == patch::kMaxEllipsoids, "cap %d", result.ellipsoids);
+  CHECK(result.ellipsoids == patch::kMaxEllipsoids && patch::kMaxEllipsoids == 25, "cap %d", result.ellipsoids);
   const Info before = Parse(original.data()), after = Parse(result.tokens.data());
   CHECK(after.ok, "patched stream does not parse: %s", after.error.c_str());
   CHECK(after.maxTemp == before.maxTemp + patch::kTempsNeeded, "temps %d", after.maxTemp);
-  CHECK(after.maxConst == int(patch::kFirstEllipsoid + patch::kRegistersPerEllipsoid * patch::kMaxEllipsoids - 1),
-        "highest constant %d", after.maxConst);
-  CHECK(after.slots == before.slots + patch::kSlotsFixed + patch::kSlotsPerEllipsoid * patch::kMaxEllipsoids,
-        "slots %u", after.slots);
+  // the body names c129..c133 relative to aL; the last iteration reaches c253
+  CHECK(after.maxConst == int(patch::kFirstEllipsoid + patch::kRegistersPerEllipsoid - 1), "highest constant %d",
+        after.maxConst);
+  CHECK(patch::kFirstEllipsoid + patch::kRegistersPerEllipsoid * patch::kMaxEllipsoids <= patch::kConstantRegisters,
+        "the last ellipsoid fits");
+  CHECK(after.maxConstInt == int(patch::kLoopConstant) && after.flowControl, "loop on i0");
+  CHECK(after.slots == before.slots + patch::kSlotsPatch, "slots %u", after.slots);
   CHECK(after.inputs.size() == before.inputs.size(), "declarations changed");
   CHECK(result.positionInput == 0 && result.firstTemp == uint32_t(before.maxTemp + 1), "registers");
   // no later instruction reads the position input except the patch's own mov and dp4s
@@ -294,7 +343,7 @@ void TestStructure(bool sm30) {
           ++positionReads;
     i += 1 + length;
   }
-  CHECK(positionReads == 1 + 4 * patch::kMaxEllipsoids, "position input read %d times", positionReads);
+  CHECK(positionReads == 1 + 4, "position input read %d times", positionReads);
 }
 
 void TestIdentity(bool sm30) {
@@ -303,15 +352,19 @@ void TestIdentity(bool sm30) {
   int mismatches = 0, runs = 0;
   for (const Vec3& p : Lattice())
     for (int bone = 0; bone < 3; ++bone) {
-      Outputs a, b;
+      // no iteration, and every iteration over zero constants
+      Outputs a, b, c;
+      const std::vector<patch::EllipsoidConstants> zeros(size_t(patch::kMaxEllipsoids));
       const bool okA = Execute(original, sm30, p, bone, {}, a);
       const bool okB = Execute(result.tokens, sm30, p, bone, {}, b);
-      if (!okA || !okB) {
+      const bool okC = Execute(result.tokens, sm30, p, bone, zeros, c);
+      if (!okA || !okB || !okC) {
         CHECK(false, "interpreter: %s", g_error ? g_error : "?");
         return;
       }
-      ++runs;
+      runs += 2;
       if (std::memcmp(&a, &b, sizeof a) != 0) ++mismatches;
+      if (std::memcmp(&a, &c, sizeof a) != 0) ++mismatches;
     }
   CHECK(mismatches == 0, "%d of %d zero-constant runs differ from the original", mismatches, runs);
 }
@@ -379,27 +432,22 @@ void TestOutcomes() {
   CHECK(outcome({.extraTemp = 9}) == Outcome::kTemps, "r9 leaves 2 temporaries in vs_2_0");
   CHECK(outcome({.extraTemp = 8}) == Outcome::kPatched, "r8 leaves 3 temporaries in vs_2_0");
   CHECK(outcome({.sm30 = true, .extraTemp = 28}) == Outcome::kPatched, "vs_3_0 has 32");
-  CHECK(outcome({.readConstant = 200}) == Outcome::kConstants, "c200 in use");
-  CHECK(outcome({.readConstant = 199}) == Outcome::kPatched, "c199 is fine");
+  CHECK(outcome({.readConstant = 128}) == Outcome::kConstants, "c128 in use");
+  CHECK(outcome({.readConstant = 127}) == Outcome::kPatched, "c127 is fine");
+  CHECK(outcome({.integerConstant = true}) == Outcome::kIntegers, "integer constants in use");
   CHECK(outcome({.sm30 = true, .relativeInput = true}) == Outcome::kRelativeInput, "v[aL]");
-  CHECK(outcome({.paddingMovs = 250}) == Outcome::kSlots, "no slots left");
   const uint32_t pixel[] = {0xFFFF0200, kEndToken};
   CHECK(patch::Patch(pixel).outcome == Outcome::kNotVertex, "pixel shader");
   const uint32_t sm1[] = {0xFFFE0101, kEndToken};
   CHECK(patch::Patch(sm1).outcome == Outcome::kUnparsed, "vs_1_1");
 
-  // the cap follows the free slots: base slots + 1 + 10 per ellipsoid <= 256
+  // the patch takes kSlotsPatch slots whatever the count: it fits exactly at the limit
   const Info base = Parse(MakeShader({}).data());
-  for (int padding : {0, 150, 200, 220, 236}) {
-    const patch::Result r = patch::Patch(MakeShader({.paddingMovs = padding}).data());
-    const int room = int((patch::kSlots20 - base.slots - uint32_t(padding) - patch::kSlotsFixed) /
-                         patch::kSlotsPerEllipsoid);
-    const int expected = std::min(room, patch::kMaxEllipsoids);
-    CHECK(r.ellipsoids == expected, "padding %d: cap %d, expected %d", padding, r.ellipsoids, expected);
-    if (r.outcome == Outcome::kPatched)
-      CHECK(Parse(r.tokens.data()).slots <= patch::kSlots20, "padding %d: over the slot limit", padding);
-  }
-  CHECK(patch::Patch(MakeShader({}).data(), 3).ellipsoids == 3, "a lower cap is kept");
+  const int fits = int(patch::kSlots20 - base.slots - patch::kSlotsPatch);
+  const patch::Result exact = patch::Patch(MakeShader({.paddingMovs = fits}).data());
+  CHECK(exact.outcome == Outcome::kPatched && Parse(exact.tokens.data()).slots == patch::kSlots20,
+        "fits at the slot limit");
+  CHECK(outcome({.paddingMovs = fits + 1}) == Outcome::kSlots, "one slot over the limit");
 }
 
 // The mesh-space unit map and displacement agree with the same ellipsoid built in world space.

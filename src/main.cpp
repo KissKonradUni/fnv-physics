@@ -143,6 +143,7 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
   listener.shaderSet = &OnShaderSet;
   listener.beforeDraw = &BeforeDraw;
   listener.constantsSet = &phys::deform::OnConstantsSet;
+  listener.integerConstantsSet = &phys::deform::OnIntegerConstantsSet;
   listener.beforeBeginScene = &phys::world::AfterGameUpdate;
   listener.beforeReset = &phys::overlay::BeforeReset;
   listener.afterReset = &AfterReset;

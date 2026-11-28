@@ -68,6 +68,8 @@ using DrawIndexedPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3
                                                            INT, UINT, UINT, UINT, UINT);
 using SetVertexShaderConstantFFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT,
                                                                 const float*, UINT);
+using SetVertexShaderConstantIFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT,
+                                                                const int*, UINT);
 using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 using BeginSceneFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*);
 struct DeviceOriginals {
@@ -78,6 +80,7 @@ struct DeviceOriginals {
   DrawPrimitiveFn drawPrimitive;
   DrawIndexedPrimitiveFn drawIndexedPrimitive;
   SetVertexShaderConstantFFn setVertexShaderConstantF;
+  SetVertexShaderConstantIFn setVertexShaderConstantI;
 };
 Tables<DeviceOriginals> g_deviceTables;
 
@@ -127,6 +130,12 @@ HRESULT STDMETHODCALLTYPE SetVertexShaderConstantFHook(IDirect3DDevice9* self, U
   return g_deviceTables.Of(self)->setVertexShaderConstantF(self, start, data, count);
 }
 
+HRESULT STDMETHODCALLTYPE SetVertexShaderConstantIHook(IDirect3DDevice9* self, UINT start,
+                                                       const int* data, UINT count) {
+  if (g_listener.integerConstantsSet) g_listener.integerConstantsSet(start, count);
+  return g_deviceTables.Of(self)->setVertexShaderConstantI(self, start, data, count);
+}
+
 HRESULT STDMETHODCALLTYPE SetVertexShaderHook(IDirect3DDevice9* self,
                                               IDirect3DVertexShader9* shader) {
   if (g_listener.shaderSet) shader = g_listener.shaderSet(self, shader);
@@ -168,6 +177,9 @@ void PatchDevice(IDirect3DDevice9* device) {
   originals->setVertexShaderConstantF = reinterpret_cast<SetVertexShaderConstantFFn>(
       PatchSlot(vtable, d3d9slot::kSetVertexShaderConstantF,
                 reinterpret_cast<void*>(&SetVertexShaderConstantFHook)));
+  originals->setVertexShaderConstantI = reinterpret_cast<SetVertexShaderConstantIFn>(
+      PatchSlot(vtable, d3d9slot::kSetVertexShaderConstantI,
+                reinterpret_cast<void*>(&SetVertexShaderConstantIHook)));
   PHYS_LOG("d3d9: device %p hooked (vtable %p)", static_cast<void*>(device),
            static_cast<void*>(vtable));
 }
@@ -262,6 +274,13 @@ bool Install(const Listener& listener) {
 }
 
 IDirect3DDevice9* Device() { return g_device; }
+
+long SetVertexIntegerConstants(IDirect3DDevice9* device, uint32_t start, const int* data,
+                               uint32_t count) {
+  const DeviceOriginals* originals = device ? g_deviceTables.Of(device) : nullptr;
+  if (!originals || !originals->setVertexShaderConstantI) return E_FAIL;
+  return originals->setVertexShaderConstantI(device, start, data, count);
+}
 
 long CreateUnpatchedVertexShader(IDirect3DDevice9* device, const uint32_t* tokens,
                                  IDirect3DVertexShader9** shader) {

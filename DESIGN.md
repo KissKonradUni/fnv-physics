@@ -91,10 +91,11 @@ range, and stays within the instruction-slot limit after patching. Otherwise it 
 unchanged and counted.
 
 The patch copies the bind-pose position `v_pos` into a free temporary right after the
-declarations, displaces the copy, and redirects every later read of `v_pos` to it. The rest of
-the shader (skinning, projection, fog, the shadow-map variants) runs unchanged, so everything
-downstream is consistent. Per ellipsoid, in mesh (bind) space, with every weight taken at the
-undisplaced `v_pos` so overlapping ellipsoids add up independently of their order:
+declarations, displaces the copy in a static loop, and redirects every later read of `v_pos`
+to it. The rest of the shader (skinning, projection, fog, the shadow-map variants) runs
+unchanged, so everything downstream is consistent. Per ellipsoid, in mesh (bind) space, with
+every weight taken at the undisplaced `v_pos` so overlapping ellipsoids add up independently of
+their order:
 
 ```
 u      = M · (v_pos, 1)              3 × dp4: unit-ellipsoid coordinates (3×4 affine, 3 registers)
@@ -104,15 +105,20 @@ p.xyz += D.xyz · w                   D.xyz = strength · displacement in mesh s
 p.xyz += (v_pos − C.xyz) · C.w · w   C.xyz = centre in mesh space, C.w = inflate (1 register)
 ```
 
-That is 11 instructions (13 slots, `pow` takes 3) and 5 constant registers per ellipsoid, from
-c201. Inflate is static and signed (> 0 out, < 0 in); the simulated displacement adds on top. `c200 = (0, 1, 0, 0)` is the patch's own `def`, so it is never uploaded. Each instruction
-reads at most one constant register (the conservative `vs_2_0` rule), and no `_sat` modifier
-is used. With zero constants the result is exactly `v_pos`, so a patched shader drawing
-something we do not deform is unchanged (native tests: bit-identical; in game: the same as the
-unpatched originals within the frame-to-frame noise). M1 measured the budget
-(docs/shader-census.md); in game every one of the 129 skinned shaders is patched, with caps of
-4 to 8 ellipsoids (`min(room, 8)`). Each patched shader's original is kept and can be bound
-instead (menu: "Original shaders") for comparisons.
+The body is 11 instructions (13 slots) inside `loop aL, i0` (19 slots in all, whatever the
+count): `i0 = (count, 0, 5)` is set per draw and ellipsoid k is read as `c[aL + 129..133]`.
+`c128 = (0, 1, 0, 0)` is the patch's own `def`. That gives **25 ellipsoids per draw**
+(c129 to c253). A draw with none runs no iteration. Each instruction reads at most one
+constant register (the conservative `vs_2_0` rule), and no `_sat` modifier is used. With a
+count of 0, or zero constants, the result is exactly `v_pos` (native interpreter tests). The
+window is safe: no skinned shader reads c128+ or integer constants (a shader that does is not
+patched), and nothing else writes above c97 (measured; a hook on the constant setters reports
+any write into our range). Every one of the 129 skinned shaders is patched. Each patched
+shader's original is kept and can be bound instead (menu: "Original shaders").
+
+**Per-mesh culling:** only vertices inside an ellipsoid (at their bind position) move, so a
+mesh gets only the ellipsoids that overlap one of its skin bones' vertex bounds (from the skin
+data); the rest of the frame's skinned draws run zero iterations.
 
 Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same
 falloff gradient can rotate them later.

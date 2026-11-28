@@ -16,5 +16,6 @@ inline constexpr int kDrawIndexedPrimitive = 82;
 inline constexpr int kCreateVertexShader = 91;
 inline constexpr int kSetVertexShader = 92;
 inline constexpr int kSetVertexShaderConstantF = 94;
+inline constexpr int kSetVertexShaderConstantI = 96;
 
 }  // namespace phys::d3d9slot

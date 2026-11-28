@@ -1,7 +1,9 @@
 #include "src/patch.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <initializer_list>
 
 #include "src/sm3.h"
 
@@ -17,6 +19,7 @@ constexpr uint32_t kSwizzleShift = 16;
 constexpr uint32_t kSwizzleXyzw = 0xE4;  // identity
 constexpr uint32_t kSwizzleX = 0x00, kSwizzleY = 0x55, kSwizzleW = 0xFF;  // replicate
 constexpr uint32_t kSourceNegate = 1u << 24;  // D3DSPSM_NEG << D3DSP_SRCMOD_SHIFT
+constexpr uint32_t kRelativeBit = 0x2000;     // D3DSHADER_ADDRMODE_RELATIVE
 constexpr uint32_t kLengthShift = 24;         // instruction length (shader model 2+)
 constexpr uint32_t kRegisterTypeMask = 0x70001800;  // type bits 28-30 and 11-12
 constexpr uint32_t kRegisterNumberMask = 0x7FF;
@@ -67,12 +70,13 @@ const char* Describe(Outcome outcome) {
     case Outcome::kRelativeInput: return "relative input read";
     case Outcome::kTemps: return "no free temporaries";
     case Outcome::kSlots: return "no instruction slots";
-    case Outcome::kConstants: return "uses c200+";
+    case Outcome::kConstants: return "uses c128+";
+    case Outcome::kIntegers: return "uses integer constants";
   }
   return "?";
 }
 
-Result Patch(const uint32_t* tokens, int maxEllipsoids) {
+Result Patch(const uint32_t* tokens) {
   Result result;
   const Info info = Parse(tokens);
   if (!info.ok) {
@@ -92,11 +96,8 @@ Result Patch(const uint32_t* tokens, int maxEllipsoids) {
   if (info.maxTemp + kTempsNeeded >= temps) return result.outcome = Outcome::kTemps, result;
   if (info.maxConst >= int(kConstantBase) || info.maxDefConst >= int(kConstantBase))
     return result.outcome = Outcome::kConstants, result;
-  const uint32_t used = info.slots + kSlotsFixed;
-  const int slotRoom = used >= slots ? 0 : int((slots - used) / kSlotsPerEllipsoid);
-  const int constantRoom = int((kConstantRegisters - kFirstEllipsoid) / kRegistersPerEllipsoid);
-  const int cap = std::min({slotRoom, constantRoom, maxEllipsoids, kMaxEllipsoids});
-  if (cap <= 0) return result.outcome = Outcome::kSlots, result;
+  if (info.maxConstInt >= 0) return result.outcome = Outcome::kIntegers, result;
+  if (info.slots + kSlotsPatch > slots) return result.outcome = Outcome::kSlots, result;
 
   // the end of the declaration block: our def and code go there, before any instruction
   const size_t length = info.tokens;
@@ -119,32 +120,41 @@ Result Patch(const uint32_t* tokens, int maxEllipsoids) {
   const uint32_t v = result.positionInput;
   const uint32_t p = uint32_t(info.maxTemp + 1), u = p + 1, t = p + 2;
   result.firstTemp = p;
+  // c[aL + n]: the relative bit, then the address token (the loop counter, x)
+  auto rel = [](uint32_t n, uint32_t swizzle, bool negate = false) {
+    return std::array<uint32_t, 2>{Src(kConst, n, swizzle, negate) | kRelativeBit,
+                                   Src(kLoopReg, 0, kSwizzleX)};
+  };
   std::vector<uint32_t>& out = result.tokens;
-  out.reserve(length + 8 + size_t(cap) * 40);
+  out.reserve(length + 64);
   out.insert(out.end(), tokens, tokens + body);
   out.insert(out.end(), {Op(kDef, 5), Dst(kConst, kConstantBase, kMaskXyzw), std::bit_cast<uint32_t>(0.0f),
                          std::bit_cast<uint32_t>(1.0f), std::bit_cast<uint32_t>(0.0f),
                          std::bit_cast<uint32_t>(0.0f)});
-  out.insert(out.end(), {Op(kMov, 2), Dst(kTemp, p, kMaskXyzw),
-                         Src(kInput, result.positionInput, kSwizzleXyzw)});
-  for (int k = 0; k < cap; ++k) {
-    const uint32_t c = kFirstEllipsoid + kRegistersPerEllipsoid * uint32_t(k);
-    out.insert(out.end(), {
-        Op(kDp4, 3), Dst(kTemp, u, kMaskX), Src(kInput, v, kSwizzleXyzw), Src(kConst, c + 0, kSwizzleXyzw),
-        Op(kDp4, 3), Dst(kTemp, u, kMaskY), Src(kInput, v, kSwizzleXyzw), Src(kConst, c + 1, kSwizzleXyzw),
-        Op(kDp4, 3), Dst(kTemp, u, kMaskZ), Src(kInput, v, kSwizzleXyzw), Src(kConst, c + 2, kSwizzleXyzw),
-        Op(kDp3, 3), Dst(kTemp, t, kMaskX), Src(kTemp, u, kSwizzleXyzw), Src(kTemp, u, kSwizzleXyzw),
-        Op(kAdd, 3), Dst(kTemp, t, kMaskX), Src(kConst, kConstantBase, kSwizzleY), Src(kTemp, t, kSwizzleX, true),
-        Op(kMax, 3), Dst(kTemp, t, kMaskX), Src(kTemp, t, kSwizzleX), Src(kConst, kConstantBase, kSwizzleX),
-        Op(kPow, 3), Dst(kTemp, t, kMaskX), Src(kTemp, t, kSwizzleX), Src(kConst, c + 3, kSwizzleW),
-        Op(kMad, 4), Dst(kTemp, p, kMaskXyz), Src(kConst, c + 3, kSwizzleXyzw), Src(kTemp, t, kSwizzleX),
-                     Src(kTemp, p, kSwizzleXyzw),
-        Op(kAdd, 3), Dst(kTemp, u, kMaskXyz), Src(kInput, v, kSwizzleXyzw), Src(kConst, c + 4, kSwizzleXyzw, true),
-        Op(kMul, 3), Dst(kTemp, t, kMaskY), Src(kTemp, t, kSwizzleX), Src(kConst, c + 4, kSwizzleW),
-        Op(kMad, 4), Dst(kTemp, p, kMaskXyz), Src(kTemp, u, kSwizzleXyzw), Src(kTemp, t, kSwizzleY),
-                     Src(kTemp, p, kSwizzleXyzw),
-    });
-  }
+  out.insert(out.end(), {Op(kMov, 2), Dst(kTemp, p, kMaskXyzw), Src(kInput, v, kSwizzleXyzw)});
+  out.insert(out.end(), {Op(kLoop, 2), Src(kLoopReg, 0, kSwizzleXyzw), Src(kConstInt, kLoopConstant, kSwizzleXyzw)});
+  auto emit = [&](uint16_t opcode, std::initializer_list<uint32_t> parameters) {
+    out.push_back(Op(opcode, uint32_t(parameters.size())));
+    out.insert(out.end(), parameters);
+  };
+  const uint32_t c = kFirstEllipsoid;
+  const auto row0 = rel(c + 0, kSwizzleXyzw), row1 = rel(c + 1, kSwizzleXyzw), row2 = rel(c + 2, kSwizzleXyzw);
+  const auto falloff = rel(c + 3, kSwizzleW), displacement = rel(c + 3, kSwizzleXyzw);
+  const auto centre = rel(c + 4, kSwizzleXyzw, true), inflate = rel(c + 4, kSwizzleW);
+  emit(kDp4, {Dst(kTemp, u, kMaskX), Src(kInput, v, kSwizzleXyzw), row0[0], row0[1]});
+  emit(kDp4, {Dst(kTemp, u, kMaskY), Src(kInput, v, kSwizzleXyzw), row1[0], row1[1]});
+  emit(kDp4, {Dst(kTemp, u, kMaskZ), Src(kInput, v, kSwizzleXyzw), row2[0], row2[1]});
+  emit(kDp3, {Dst(kTemp, t, kMaskX), Src(kTemp, u, kSwizzleXyzw), Src(kTemp, u, kSwizzleXyzw)});
+  emit(kAdd, {Dst(kTemp, t, kMaskX), Src(kConst, kConstantBase, kSwizzleY), Src(kTemp, t, kSwizzleX, true)});
+  emit(kMax, {Dst(kTemp, t, kMaskX), Src(kTemp, t, kSwizzleX), Src(kConst, kConstantBase, kSwizzleX)});
+  emit(kPow, {Dst(kTemp, t, kMaskX), Src(kTemp, t, kSwizzleX), falloff[0], falloff[1]});
+  emit(kMad, {Dst(kTemp, p, kMaskXyz), displacement[0], displacement[1], Src(kTemp, t, kSwizzleX),
+              Src(kTemp, p, kSwizzleXyzw)});
+  emit(kAdd, {Dst(kTemp, u, kMaskXyz), Src(kInput, v, kSwizzleXyzw), centre[0], centre[1]});
+  emit(kMul, {Dst(kTemp, t, kMaskY), Src(kTemp, t, kSwizzleX), inflate[0], inflate[1]});
+  emit(kMad, {Dst(kTemp, p, kMaskXyz), Src(kTemp, u, kSwizzleXyzw), Src(kTemp, t, kSwizzleY),
+              Src(kTemp, p, kSwizzleXyzw)});
+  out.push_back(Op(kEndLoop, 0));
   const size_t shift = out.size() - body;
   out.insert(out.end(), tokens + body, tokens + length);
   ForEachParameter(tokens, length, body, [&](size_t index, bool parameter) {
@@ -152,8 +162,16 @@ Result Patch(const uint32_t* tokens, int maxEllipsoids) {
       out[index + shift] = Retyped(tokens[index], kTemp, p);
   });
   result.outcome = Outcome::kPatched;
-  result.ellipsoids = cap;
+  result.ellipsoids = kMaxEllipsoids;
   return result;
+}
+
+LoopConstant Loop(int count) {
+  LoopConstant constant;
+  constant.values[0] = count;                         // iterations
+  constant.values[1] = 0;                             // aL starts at 0
+  constant.values[2] = int(kRegistersPerEllipsoid);   // and steps one ellipsoid
+  return constant;
 }
 
 EllipsoidConstants Pack(const soft::MeshEllipsoid& ellipsoid) {

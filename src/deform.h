@@ -45,9 +45,14 @@ struct Stats {
   int refused = 0;          // the device rejected a patched stream (created unpatched)
   int lowestCap = 0, highestCap = 0;
   // the last complete frame
-  uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, foreignWrites = 0;
+  uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, countUploads = 0;
   uint32_t records = 0, ellipsoids = 0;
+  uint32_t culled = 0;          // ellipsoids left out of meshes they cannot reach
   uint32_t originalsBound = 0;  // SetVertexShader calls given the unpatched original
+  // since start: writes by anyone else into our float range (c128+) or the loop's i0, and the
+  // highest float register anyone else wrote (the c128 window is only safe while it stays below)
+  uint32_t foreignWrites = 0, foreignIntegerWrites = 0;
+  int highestForeignRegister = -1;
 };
 const Stats& LastStats();
 void FrameEnd();  // kMessage_OnFramePresent: rolls the per-frame counters
@@ -59,6 +64,9 @@ void OnPatchRefused();
 IDirect3DVertexShader9* OnShaderSet(IDirect3DDevice9* device, IDirect3DVertexShader9* shader);
 void BeforeDraw(IDirect3DDevice9* device);
 void OnConstantsSet(uint32_t start, uint32_t count);
+void OnIntegerConstantsSet(uint32_t start, uint32_t count);
+// world::Update: ellipsoids left out of a mesh by the bounds test this frame.
+void CountCulled(uint32_t count);
 void AfterReset();
 // Shader Loader's SL_ShaderRefresh: shaders are recreated (each creation updates the table).
 void OnShaderRefresh();

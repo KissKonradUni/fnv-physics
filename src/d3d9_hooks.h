@@ -35,6 +35,8 @@ struct Listener {
   // Someone (the engine, another mod) set vertex shader float constants; ours (through
   // SetVertexConstants) are not reported.
   void (*constantsSet)(uint32_t start, uint32_t count) = nullptr;
+  // The same for integer constants (SetVertexShaderConstantI).
+  void (*integerConstantsSet)(uint32_t start, uint32_t count) = nullptr;
   // Before BeginScene reaches the device: the game has finished its update for the frame by
   // the first one (world transforms are final, nothing is drawn yet).
   void (*beforeBeginScene)() = nullptr;
@@ -57,5 +59,8 @@ long CreateUnpatchedVertexShader(IDirect3DDevice9* device, const uint32_t* token
 
 long SetVertexConstants(IDirect3DDevice9* device, uint32_t start, const float* data,
                         uint32_t count);
+// SetVertexShaderConstantI likewise.
+long SetVertexIntegerConstants(IDirect3DDevice9* device, uint32_t start, const int* data,
+                               uint32_t count);
 
 }  // namespace phys::d3d9hook

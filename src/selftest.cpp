@@ -218,11 +218,16 @@ void StartCommand(const std::string& line) {
       if (d.outcomes[i])
         outcomes += std::string(outcomes.empty() ? "" : ", ") + patch::Describe(patch::Outcome(i)) +
                     " " + std::to_string(d.outcomes[i]);
-    PHYS_LOG("selftest: deform shaders: %s; refused %d; caps %d..%d; patching %s", outcomes.c_str(),
-             d.refused, d.lowestCap, d.highestCap, deform::PatchingEnabled() ? "on" : "off");
+    PHYS_LOG("selftest: deform shaders: %s; refused %d; up to %d ellipsoids per draw; patching %s",
+             outcomes.c_str(), d.refused, d.highestCap, deform::PatchingEnabled() ? "on" : "off");
     PHYS_LOG("selftest: deform last frame: %u patched draws, %u with a record, %u uploads, %u "
-             "foreign writes; %u records, %u ellipsoids; %d meshes of simulated actors",
-             d.patchedDraws, d.recordDraws, d.uploads, d.foreignWrites, d.records, d.ellipsoids, w.meshes);
+             "count uploads; %u records, %u ellipsoids, %u culled; %d meshes of simulated actors",
+             d.patchedDraws, d.recordDraws, d.uploads, d.countUploads, d.records, d.ellipsoids,
+             d.culled, w.meshes);
+    PHYS_LOG("selftest: deform since start: highest register written by others c%d (ours from "
+             "c%u), %u foreign writes into it, %u foreign writes of i%u",
+             d.highestForeignRegister, patch::kConstantBase, d.foreignWrites,
+             d.foreignIntegerWrites, patch::kLoopConstant);
     for (const world::ActorState& actor : world::Actors())
       for (const world::MeshState& mesh : actor.meshes) {
         std::string bindings;
@@ -237,8 +242,10 @@ void StartCommand(const std::string& line) {
     const int patched = d.outcomes[int(patch::Outcome::kPatched)];
     if (deform::PatchingEnabled() && !patched) return Fail("no shader was patched");
     if (d.refused) return Fail(std::to_string(d.refused) + " patched shaders refused by the device");
-    if (d.foreignWrites)
-      return Fail(std::to_string(d.foreignWrites) + " foreign writes into the ellipsoid constants");
+    if (d.highestForeignRegister >= int(patch::kConstantBase) || d.foreignWrites)
+      return Fail("someone else wrote c" + std::to_string(d.highestForeignRegister));
+    if (d.foreignIntegerWrites)
+      return Fail(std::to_string(d.foreignIntegerWrites) + " foreign writes of the loop constant");
     if (arg == "records" && (!d.records || !d.recordDraws))
       return Fail("expected draws with ellipsoid records");
     if (arg == "none" && d.recordDraws) return Fail("expected no draws with ellipsoid records");

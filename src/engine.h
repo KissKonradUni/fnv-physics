@@ -87,6 +87,9 @@ inline constexpr uintptr_t kDataBoneData = 0x40;      // SkinBoneData[boneCount]
 inline constexpr uintptr_t kDataBoneCount = 0x44;     // uint32
 inline constexpr uintptr_t kBoneDataSize = 0x4C;      // SkinBoneData: SkinTransform skinToBone
                                                       // (0x34), NiSphere (0x10), weights, count
+// SkinBoneData::m_kBound: NiSphere {x, y, z, radius} of the vertices weighted to the bone, in
+// bone space (decomp niskindata.cpp, NiSkinData_ComputeBoneBounds 0x00A853C0)
+inline constexpr uintptr_t kBoneDataBound = 0x34;
 }  // namespace skin
 
 // NiRefObject: reference count at +0x04; the virtual at slot 0 destroys the object

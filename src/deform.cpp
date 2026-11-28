@@ -90,11 +90,14 @@ uint32_t g_generation = 1;        // bumped by every commit
 
 // What the device holds in our range: the record uploaded (null: zeros) from which commit,
 // for how many ellipsoids. Unknown after a reset or a foreign write.
+// What the device holds: the ellipsoid registers of which record from which commit, and the
+// loop count in i0. Unknown after a reset or someone else's write.
 struct Uploaded {
   const Record* record = nullptr;
   uint32_t generation = 0;
-  int ellipsoids = 0;
-  bool known = false;
+  bool floatsKnown = false;
+  int loopCount = 0;
+  bool loopKnown = false;
 } g_uploaded;
 
 const Record* Find(uintptr_t geometry) {
@@ -103,8 +106,6 @@ const Record* Find(uintptr_t geometry) {
       [](const IndexEntry& entry, uintptr_t key) { return entry.geometry < key; });
   return found != g_index.end() && found->geometry == geometry ? &g_records[found->record] : nullptr;
 }
-
-const patch::EllipsoidConstants kZeros[patch::kMaxEllipsoids] = {};
 
 }  // namespace
 
@@ -141,11 +142,15 @@ void FrameEnd() {
   g_stats.patchedDraws = g_frameStats.patchedDraws;
   g_stats.recordDraws = g_frameStats.recordDraws;
   g_stats.uploads = g_frameStats.uploads;
-  g_stats.foreignWrites = g_frameStats.foreignWrites;
+  g_stats.foreignWrites += g_frameStats.foreignWrites;
   g_stats.records = g_frameStats.records;
   g_stats.ellipsoids = g_frameStats.ellipsoids;
   g_stats.originalsBound = g_frameStats.originalsBound;
-  g_frameStats.originalsBound = 0;
+  g_stats.countUploads = g_frameStats.countUploads;
+  g_stats.foreignIntegerWrites += g_frameStats.foreignIntegerWrites;
+  g_stats.culled = g_frameStats.culled;
+  g_frameStats.originalsBound = g_frameStats.countUploads = g_frameStats.foreignIntegerWrites = 0;
+  g_frameStats.culled = 0;
   g_frameStats.patchedDraws = g_frameStats.recordDraws = g_frameStats.uploads = 0;
   g_frameStats.foreignWrites = 0;
 }
@@ -210,8 +215,7 @@ IDirect3DVertexShader9* OnShaderSet(IDirect3DDevice9* device, IDirect3DVertexSha
 }
 
 void BeforeDraw(IDirect3DDevice9* device) {
-  const int cap = g_currentCap;
-  if (cap <= 0) return;
+  if (g_currentCap <= 0) return;
   ++g_frameStats.patchedDraws;
   const Record* record = nullptr;
   if (g_settings.upload && !g_index.empty()) {
@@ -220,32 +224,56 @@ void BeforeDraw(IDirect3DDevice9* device) {
     const uintptr_t geometry = pass ? scene::Get<uintptr_t>(pass + engine::kRenderPassGeometry) : 0;
     record = geometry ? Find(geometry) : nullptr;
   }
+  const int count = record ? record->count : 0;
   if (record) ++g_frameStats.recordDraws;
-  const bool same = g_uploaded.known && g_uploaded.record == record &&
-                    (!record || g_uploaded.generation == g_generation) &&
-                    g_uploaded.ellipsoids >= cap;
-  if (same) return;
-  const float* data = &(record ? record->ellipsoids : kZeros)[0].rows[0][0];
-  const uint32_t registers = uint32_t(cap) * patch::kRegistersPerEllipsoid;
-  if (FAILED(d3d9hook::SetVertexConstants(device, patch::kFirstEllipsoid, data, registers))) {
-    g_uploaded.known = false;
-    return;
+  // the ellipsoids (only when there are any: with a count of 0 the loop reads none)
+  if (count > 0 && !(g_uploaded.floatsKnown && g_uploaded.record == record &&
+                     g_uploaded.generation == g_generation)) {
+    const uint32_t registers = uint32_t(count) * patch::kRegistersPerEllipsoid;
+    if (FAILED(d3d9hook::SetVertexConstants(device, patch::kFirstEllipsoid,
+                                            &record->ellipsoids[0].rows[0][0], registers))) {
+      g_uploaded.floatsKnown = false;
+      g_uploaded.loopKnown = false;
+      return;
+    }
+    g_uploaded.record = record;
+    g_uploaded.generation = g_generation;
+    g_uploaded.floatsKnown = true;
+    ++g_frameStats.uploads;
   }
-  ++g_frameStats.uploads;
-  // a shorter upload keeps whatever the longer one left in the slots past it only when the
-  // record is the same; otherwise only `cap` ellipsoids are known
-  g_uploaded = {record, g_generation, cap, true};
+  // the loop count, whenever it changes
+  if (!g_uploaded.loopKnown || g_uploaded.loopCount != count) {
+    const patch::LoopConstant loop = patch::Loop(count);
+    if (FAILED(d3d9hook::SetVertexIntegerConstants(device, patch::kLoopConstant, loop.values, 1))) {
+      g_uploaded.loopKnown = false;
+      return;
+    }
+    g_uploaded.loopCount = count;
+    g_uploaded.loopKnown = true;
+    ++g_frameStats.countUploads;
+  }
 }
 
 void OnConstantsSet(uint32_t start, uint32_t count) {
-  constexpr uint32_t kEnd = patch::kFirstEllipsoid + patch::kRegistersPerEllipsoid * patch::kMaxEllipsoids;
-  if (start < kEnd && start + count > patch::kFirstEllipsoid) {
-    g_uploaded.known = false;
+  if (!count) return;
+  const int last = int(start + count - 1);
+  if (last > g_stats.highestForeignRegister) g_stats.highestForeignRegister = last;
+  if (start + count > patch::kConstantBase) {
+    g_uploaded.floatsKnown = false;
     ++g_frameStats.foreignWrites;
   }
 }
 
-void AfterReset() { g_uploaded.known = false; }
+void OnIntegerConstantsSet(uint32_t start, uint32_t count) {
+  if (start <= patch::kLoopConstant && start + count > patch::kLoopConstant) {
+    g_uploaded.loopKnown = false;
+    ++g_frameStats.foreignIntegerWrites;
+  }
+}
+
+void CountCulled(uint32_t count) { g_frameStats.culled += count; }
+
+void AfterReset() { g_uploaded = {}; }
 
 void OnPatchRefused() {
   std::lock_guard guard(g_statsLock);

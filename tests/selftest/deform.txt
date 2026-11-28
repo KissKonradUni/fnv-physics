@@ -1,11 +1,14 @@
 # M4: skinned shaders are patched and accepted by the device, the simulated actors' meshes get
-# ellipsoid records, draws find them, nobody else writes our constants, and with uploads off no
+# ellipsoid records, draws find them, nobody else writes c128+ or i0 (the window is ours), and with uploads off no
 # draw gets ellipsoids. Frame time is logged. Whether meshes look right is the owner's call.
 waitmenu
 dismiss
 load quicksave
 waitload
 dismiss
+# first person too (skinned first-person arms), for the register check
+con ToggleFirstPerson 1
+wait 1500
 con ToggleFirstPerson 0
 wait 2000
 deform

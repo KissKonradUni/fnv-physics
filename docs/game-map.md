@@ -40,6 +40,13 @@ against the decomp; no mod code is copied.
   simulated actors, 227 skinned meshes, about 200 deformed draws and 114 constant uploads per
   frame, about 60 µs of simulation per frame.
 
+- **2026-11-28, M5 (loop patch):** the constant window moved to c128. Statically no skinned
+  shader reads c128 or above or uses integer constants (the patcher refuses any that would);
+  at run time the highest float register anything else wrote, over the main menu, a load,
+  first and third person and the Strip, was **c97**; nobody wrote i0. The skin bone bounds
+  (`SkinBoneData +0x34`, NiSphere in bone space) cull about 65 ellipsoid-mesh pairs per frame
+  on the Strip: 41 meshes get ellipsoids (was 64), 135 ellipsoids (was 196).
+
 ## Patched
 
 | Site | What | When | Other mods |
@@ -49,7 +56,8 @@ against the decomp; no mod code is copied.
 | FalloutNV.exe import `kernel32!GetProcAddress` | returns our wrappers for `Direct3DCreate9` / `Direct3DCreate9Ex` from d3d9.dll; everything else passes | always, from plugin load | no source in `external/` patches this slot. NVTF's flip-model hook wraps the call to `0x00E69410` and still works through it |
 | `IDirect3D9` vtable slot 16 `CreateDevice` (20 `CreateDeviceEx`) | patches the created device | always | DXVK's tables; chained |
 | `IDirect3DDevice9` vtable slots 81, 82, 91, 92 (DrawPrimitive, DrawIndexedPrimitive, CreateVertexShader, SetVertexShader) | M4: skinned vertex shaders patched at creation; the bound shader tracked (and swapped for its original with the menu's "Original shaders"); per-draw ellipsoid constants | always (census listeners only in self-test runs) | chained. Shader Loader calls the device's CreateVertexShader after its own `0xBE0FE0` jump, so its loose shaders are patched too; no source in `external/` patches these slots |
-| `IDirect3DDevice9` vtable slot 94 (SetVertexShaderConstantF) | M4: notices writes by anyone else into c201+ (our range), so our cached upload is redone | always | chained; no source in `external/` patches this slot (audit 2026-11-28: JIP, Stewie's Tweaks, NVTF, Shader Loader, xNVSE, UIO, LOD flicker fix, terrain) |
+| `IDirect3DDevice9` vtable slot 94 (SetVertexShaderConstantF) | M4: notices writes by anyone else into our range (c128+ since M5), so our cached upload is redone; records the highest register anyone else writes | always | chained; no source in `external/` patches this slot (audit 2026-11-28: JIP, Stewie's Tweaks, NVTF, Shader Loader, xNVSE, UIO, LOD flicker fix, terrain) |
+| `IDirect3DDevice9` vtable slot 96 (SetVertexShaderConstantI) | M5: notices writes by anyone else to `i0`, the patch's loop count | always | chained; no source in `external/` calls or patches it (audit 2026-11-28) |
 
 ## Do not touch
 
