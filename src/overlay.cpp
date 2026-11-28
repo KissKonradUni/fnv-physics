@@ -1,0 +1,343 @@
+// See overlay.h. Input follows the owner's renderer project (plugin/renderer/overlay.cpp,
+// GPLv3): in this setup no input messages reach the game window, so the cursor comes from
+// GetCursorPos scaled to the back buffer, buttons are polled, and keys come from the
+// DirectInput filter's sink as synthesized key messages for ImGui's Win32 backend.
+#include "src/overlay.h"
+
+#include <windows.h>
+
+#define DIRECTINPUT_VERSION 0x0800
+#include <d3d9.h>
+#include <dinput.h>
+#include <imgui.h>
+#include <imgui_impl_dx9.h>
+#include <imgui_impl_win32.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <string>
+#include <tuple>
+
+#include "src/d3d9_hooks.h"
+#include "src/engine.h"
+#include "src/input_filter.h"
+#include "src/log.h"
+#include "src/ui.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wParam,
+                                                             LPARAM lParam);
+
+namespace phys::overlay {
+namespace {
+
+constexpr UINT kToggleKey = VK_HOME;    // owner choice
+constexpr SHORT kKeyDownNow = SHORT(0x8000);  // GetAsyncKeyState: key is down
+constexpr float kBaseHeight = 1080.0f;  // UI sizes are designed for this display height
+constexpr float kBaseFontPixels = 17.0f;
+// Fonts tried in order from the Windows fonts folder (Wine's prefix has Tahoma and Arial).
+constexpr const char* kFonts[] = {"segoeui.ttf", "tahoma.ttf", "arial.ttf"};
+
+enum class State { kIdle, kReady, kFailed };
+State g_state = State::kIdle;
+bool g_open = false;
+bool g_visible = false;  // drawn this frame (open, game in front, no game menu)
+InputMode g_mode = InputMode::kWalk;
+bool g_filter = false;
+HWND g_window = nullptr;
+IDirect3DDevice9* g_device = nullptr;
+SIZE g_backBuffer{};
+LARGE_INTEGER g_frequency{}, g_lastFrame{};
+float g_frameMs = 0;
+BYTE g_vkState[256] = {};  // virtual-key state built from DirectInput, for ToAscii
+
+bool GameForeground() {
+  DWORD process = 0;
+  const HWND foreground = GetForegroundWindow();
+  return foreground && GetWindowThreadProcessId(foreground, &process) &&
+         process == GetCurrentProcessId();
+}
+
+bool BackBufferSize(IDirect3DDevice9* device, SIZE& size) {
+  IDirect3DSurface9* surface = nullptr;
+  if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &surface)) || !surface)
+    return false;
+  D3DSURFACE_DESC desc{};
+  surface->GetDesc(&desc);
+  surface->Release();
+  size = {LONG(desc.Width), LONG(desc.Height)};
+  return true;
+}
+
+ImVec2 ToBackBuffer(LONG x, LONG y) {
+  RECT client{};
+  if (!GetClientRect(g_window, &client) || client.right <= 0 || client.bottom <= 0)
+    return ImVec2(float(x), float(y));
+  return ImVec2(float(x) * float(g_backBuffer.cx) / float(client.right),
+                float(y) * float(g_backBuffer.cy) / float(client.bottom));
+}
+
+// --- Keys from the input filter (main thread) ------------------------------------------
+
+// DirectInput scan code (DIK_*) to virtual key. Codes from 0x80 are E0-prefixed keys, which
+// MapVirtualKey does not translate from the plain code.
+UINT VirtualKey(uint32_t scan) {
+  switch (scan) {
+    case DIK_UP: return VK_UP;
+    case DIK_DOWN: return VK_DOWN;
+    case DIK_LEFT: return VK_LEFT;
+    case DIK_RIGHT: return VK_RIGHT;
+    case DIK_HOME: return VK_HOME;
+    case DIK_END: return VK_END;
+    case DIK_PRIOR: return VK_PRIOR;
+    case DIK_NEXT: return VK_NEXT;
+    case DIK_INSERT: return VK_INSERT;
+    case DIK_DELETE: return VK_DELETE;
+    case DIK_NUMPADENTER: return VK_RETURN;
+    case DIK_DIVIDE: return VK_DIVIDE;
+    case DIK_RCONTROL: return VK_RCONTROL;
+    case DIK_RMENU: return VK_RMENU;
+    case DIK_LWIN: return VK_LWIN;
+    case DIK_RWIN: return VK_RWIN;
+    default: return MapVirtualKeyA(scan, MAPVK_VSC_TO_VK_EX);
+  }
+}
+
+void OnFilteredKey(uint32_t scan, bool down) {
+  const UINT vk = VirtualKey(scan);
+  if (!vk || g_state != State::kReady || !g_visible) return;
+  g_vkState[vk] = down ? 0x80 : 0;
+  for (auto [generic, left, right] :
+       {std::tuple{VK_SHIFT, VK_LSHIFT, VK_RSHIFT},
+        std::tuple{VK_CONTROL, VK_LCONTROL, VK_RCONTROL}, std::tuple{VK_MENU, VK_LMENU, VK_RMENU}})
+    g_vkState[generic] = BYTE(g_vkState[left] | g_vkState[right]);
+  // A key message as Windows builds it: scan code in bits 16-23, extended key bit 24,
+  // previous state bit 30 and transition bit 31 set on release.
+  LPARAM lParam = 1 | LPARAM(scan & 0x7F) << 16;
+  if (scan & 0x80) lParam |= LPARAM(1) << 24;
+  if (!down) lParam |= LPARAM(3) << 30;
+  ImGui_ImplWin32_WndProcHandler(g_window, down ? WM_KEYDOWN : WM_KEYUP, vk, lParam);
+  WORD text = 0;
+  if (down && !(g_vkState[VK_CONTROL] & 0x80) &&
+      ToAscii(vk, scan & 0x7F, g_vkState, &text, 0) == 1 && BYTE(text) >= 0x20) {
+    const char narrow = char(text);
+    wchar_t wide = 0;
+    if (MultiByteToWideChar(CP_ACP, 0, &narrow, 1, &wide, 1) == 1)
+      ImGui::GetIO().AddInputCharacterUTF16(wide);
+  }
+}
+
+void OnFilteredWheel(float notches) {
+  if (g_state == State::kReady && g_visible) ImGui::GetIO().AddMouseWheelEvent(0.0f, notches);
+}
+
+// --- ImGui lifetime ---------------------------------------------------------------------------
+
+void LoadFont(ImGuiIO& io, float pixels) {
+  char windows[MAX_PATH] = {};
+  if (GetWindowsDirectoryA(windows, sizeof windows))
+    for (const char* name : kFonts) {
+      const std::string path = std::string(windows) + "\\Fonts\\" + name;
+      if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+      if (io.Fonts->AddFontFromFileTTF(path.c_str(), pixels)) {
+        PHYS_LOG("overlay: font %s at %.0f px", path.c_str(), pixels);
+        return;
+      }
+    }
+  ImFontConfig config;
+  config.SizePixels = pixels;
+  io.Fonts->AddFontDefault(&config);
+  PHYS_LOG("overlay: no system font found; ImGui's default font");
+}
+
+bool Init(IDirect3DDevice9* device) {
+  D3DDEVICE_CREATION_PARAMETERS creation{};
+  if (FAILED(device->GetCreationParameters(&creation)) || !creation.hFocusWindow ||
+      !BackBufferSize(device, g_backBuffer)) {
+    PHYS_LOG("overlay: no window or back buffer; no menu this session");
+    return false;
+  }
+  g_window = creation.hFocusWindow;
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGuiIO& io = ImGui::GetIO();
+  io.IniFilename = nullptr;  // nothing is written into the game folder
+  io.LogFilename = nullptr;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  const float scale = std::max(1.0f, float(g_backBuffer.cy) / kBaseHeight);
+  LoadFont(io, std::round(kBaseFontPixels * scale));
+  ui::ApplyTheme(scale);
+  // The Win32 backend only translates the key messages synthesized from DirectInput.
+  const bool win32 = ImGui_ImplWin32_Init(g_window);
+  const bool dx9 = win32 && ImGui_ImplDX9_Init(device);
+  if (!dx9 || !ImGui_ImplDX9_CreateDeviceObjects()) {
+    PHYS_LOG("overlay: ImGui initialization failed (win32 %d, dx9 %d); no menu this session",
+             win32, dx9);
+    if (dx9) ImGui_ImplDX9_Shutdown();
+    if (win32) ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    return false;
+  }
+  g_device = device;
+  PHYS_LOG("overlay: ImGui %s ready on %ldx%ld (UI scale %.2f)", IMGUI_VERSION, g_backBuffer.cx,
+           g_backBuffer.cy, scale);
+  return true;
+}
+
+void Shutdown() {
+  if (g_state != State::kReady) return;
+  ImGui_ImplDX9_Shutdown();
+  ImGui_ImplWin32_Shutdown();
+  ImGui::DestroyContext();
+  g_state = State::kIdle;
+  g_device = nullptr;
+}
+
+// --- Frame --------------------------------------------------------------------------------
+
+void Render(IDirect3DDevice9* device) {
+  IDirect3DSurface9* backBuffer = nullptr;
+  if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) || !backBuffer)
+    return;
+  D3DSURFACE_DESC desc{};
+  backBuffer->GetDesc(&desc);
+  g_backBuffer = {LONG(desc.Width), LONG(desc.Height)};
+
+  ImGuiIO& io = ImGui::GetIO();
+  io.DisplaySize = ImVec2(float(desc.Width), float(desc.Height));
+  io.DeltaTime = std::clamp(g_frameMs / 1000.0f, 1e-4f, 0.25f);
+  const bool interactive = g_mode != InputMode::kWatch;
+  POINT cursor{};
+  if (interactive && GetCursorPos(&cursor) && ScreenToClient(g_window, &cursor)) {
+    const ImVec2 at = ToBackBuffer(cursor.x, cursor.y);
+    io.AddMousePosEvent(at.x, at.y);
+  } else {
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+  }
+  static constexpr int kButtons[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON};
+  for (int i = 0; i < 3; ++i)
+    io.AddMouseButtonEvent(i, interactive && (GetAsyncKeyState(kButtons[i]) & kKeyDownNow) != 0);
+  io.MouseDrawCursor = interactive;  // the game hides the system cursor
+
+  ImGui_ImplDX9_NewFrame();
+  ImGui::NewFrame();
+  ui::Status status;
+  status.deviceHooked = d3d9hook::Device() != nullptr;
+  status.inputFilter = g_filter;
+  status.displayWidth = desc.Width;
+  status.displayHeight = desc.Height;
+  status.frameMs = g_frameMs;
+  if (!ui::Draw(g_mode, status)) {
+    g_open = false;
+    PHYS_LOG("overlay: closed (window button)");
+  }
+  ImGui::Render();
+
+  // Draw onto the back buffer; the backend saves and restores every other device state with a
+  // state block, so the engine's render-state cache stays true.
+  IDirect3DSurface9* previousTarget = nullptr;
+  device->GetRenderTarget(0, &previousTarget);
+  D3DVIEWPORT9 viewport{};
+  device->GetViewport(&viewport);
+  const bool scene = SUCCEEDED(device->BeginScene());
+  device->SetRenderTarget(0, backBuffer);
+  ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+  if (previousTarget) {
+    device->SetRenderTarget(0, previousTarget);
+    previousTarget->Release();
+  }
+  device->SetViewport(&viewport);
+  if (scene) device->EndScene();
+  backBuffer->Release();
+
+  static bool logged = false;
+  if (!logged) {
+    logged = true;
+    const ImDrawData* data = ImGui::GetDrawData();
+    PHYS_LOG("overlay: first frame drawn: %d draw lists, %d vertices", data->CmdLists.Size,
+             data->TotalVtxCount);
+  }
+}
+
+void PollToggle() {
+  static bool wasDown = false;
+  const bool down = (GetAsyncKeyState(kToggleKey) & kKeyDownNow) != 0;
+  if (down && !wasDown && GameForeground() && !engine::GameMenuOpen()) {
+    g_open = !g_open;
+    if (!g_open) ui::Forget();
+    PHYS_LOG("overlay: %s (Home)", g_open ? "opened" : "closed");
+  }
+  wasDown = down;
+}
+
+input_filter::Mode FilterMode(InputMode mode) {
+  switch (mode) {
+    case InputMode::kMenu: return input_filter::Mode::kAll;
+    case InputMode::kWalk: return input_filter::Mode::kMouse;
+    case InputMode::kWatch: return input_filter::Mode::kOff;
+  }
+  return input_filter::Mode::kOff;
+}
+
+}  // namespace
+
+void Start() {
+  QueryPerformanceFrequency(&g_frequency);
+  g_filter = input_filter::Install({OnFilteredKey, OnFilteredWheel});
+}
+
+void OnPresent(bool loadingScreen) {
+  LARGE_INTEGER now;
+  QueryPerformanceCounter(&now);
+  if (g_lastFrame.QuadPart)
+    g_frameMs = float(double(now.QuadPart - g_lastFrame.QuadPart) * 1000.0 /
+                      double(g_frequency.QuadPart));
+  g_lastFrame = now;
+
+  PollToggle();
+  const bool gameMenu = engine::GameMenuOpen();
+  if (g_open && gameMenu) {
+    g_open = false;
+    ui::Forget();
+    PHYS_LOG("overlay: closed (a game menu opened)");
+  }
+  g_visible = g_open && GameForeground() && !loadingScreen &&
+              !engine::MenuVisible(engine::kMenuLoading) && !engine::MenuVisible(engine::kMenuStart);
+  input_filter::SetMode(g_filter && g_visible ? FilterMode(g_mode) : input_filter::Mode::kOff);
+  if (!g_visible || g_state == State::kFailed) return;
+
+  IDirect3DDevice9* device = d3d9hook::Device() ? d3d9hook::Device() : engine::Device();
+  if (!device) return;
+  if (g_state == State::kReady && device != g_device) {
+    PHYS_LOG("overlay: the D3D9 device changed; recreating ImGui");
+    Shutdown();
+  }
+  if (g_state == State::kIdle) g_state = Init(device) ? State::kReady : State::kFailed;
+  if (g_state == State::kReady) Render(device);
+}
+
+void BeforeReset() {
+  if (g_state == State::kReady) ImGui_ImplDX9_InvalidateDeviceObjects();
+}
+
+void AfterReset(bool succeeded) {
+  if (g_state == State::kReady && succeeded) ImGui_ImplDX9_CreateDeviceObjects();
+}
+
+void SetOpen(bool open, InputMode mode) {
+  g_open = open;
+  g_mode = mode;
+  if (!open) ui::Forget();
+  PHYS_LOG("overlay: %s by the self-test", open ? "opened" : "closed");
+}
+
+bool IsOpen() { return g_open; }
+
+void Stop() {
+  g_open = false;
+  g_visible = false;
+  input_filter::SetMode(input_filter::Mode::kOff);
+  Shutdown();
+}
+
+}  // namespace phys::overlay

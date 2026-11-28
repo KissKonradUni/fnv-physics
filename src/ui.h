@@ -1,0 +1,26 @@
+// The menu's content (ImGui widgets only; src/overlay.* owns the device, input and frame).
+#pragma once
+#include <cstdint>
+
+#include "src/overlay.h"
+
+namespace phys::ui {
+
+struct Status {
+  bool deviceHooked = false;
+  bool inputFilter = false;
+  uint32_t displayWidth = 0, displayHeight = 0;
+  float frameMs = 0;
+};
+
+// Colours, rounding and spacing, scaled for the display height.
+void ApplyTheme(float scale);
+
+// Draws the menu window; `mode` may be changed by its buttons. Returns false when the window's
+// close button was pressed.
+bool Draw(overlay::InputMode& mode, const Status& status);
+
+// Drops cached engine data (actor snapshot); call when the game loads or the menu closes.
+void Forget();
+
+}  // namespace phys::ui

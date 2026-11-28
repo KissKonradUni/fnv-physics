@@ -124,3 +124,22 @@ docs/shader-census.md has the numbers.
 - **Console results are not trusted:** xNVSE returns the game's `Script::Run` result, false
   for working `load` and `ToggleFirstPerson` lines. Self-tests check effects.
 - **Third person in tests through JIP LN's `ToggleFirstPerson 0`.**
+
+## 2026-11-28 — M2 menu
+
+- **ImGui's stock DX9 backend at xNVSE's `OnFramePresent`**, on the back buffer between our
+  own BeginScene/EndScene. The backend saves and restores the device state with a state block
+  (DXVK supports it), and the previous render target and viewport are put back, so the
+  engine's render-state cache stays true. A device `Reset` hook releases and recreates its
+  resources.
+- **Input:** the renderer project's DirectInput filter, extended with a mouse-only mode:
+  Menu holds back keyboard and mouse, Walk only the mouse, Watch nothing. Under Wine keyboard
+  and mouse share one method table. Cursor from `GetCursorPos` scaled to the back buffer,
+  buttons polled, keys synthesized from DirectInput for ImGui's Win32 backend (no input
+  messages reach the window in this setup, renderer finding). xNVSE's player-controls
+  interface is not needed: nothing reaches the game while filtered.
+- The menu closes when a game menu opens (`InterfaceManager` mode != gameplay), and hides
+  without closing while the game is in the background or a loading screen shows.
+- Font: the first of Segoe UI, Tahoma, Arial in the Windows fonts folder (Wine: Tahoma),
+  17 px at 1080 lines, scaled with the display height. `imgui.ini` is never written.
+- The self-test checks that the menu draws in each mode; input itself is the owner's to try.

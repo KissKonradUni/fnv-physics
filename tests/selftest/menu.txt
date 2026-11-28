@@ -1,0 +1,19 @@
+# M2: the menu draws over the game in each mode and closes again (input itself is the
+# owner's to try in play: the cursor and keys come from the real devices).
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+wait 1500
+menu walk
+wait 800
+shot menu_walk
+menu watch
+wait 300
+shot menu_watch
+menu off
+wait 300
+shot menu_closed
+quit

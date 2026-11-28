@@ -14,6 +14,7 @@
 #include "src/iat.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
+#include "src/overlay.h"
 #include "src/paths.h"
 #include "src/report.h"
 #include "src/screenshot.h"
@@ -137,6 +138,18 @@ void StartCommand(const std::string& line) {
       Done();
     else
       Fail("cannot write actors.txt");
+  } else if (verb == "menu") {
+    if (arg == "off")
+      overlay::SetOpen(false, overlay::InputMode::kWalk);
+    else if (arg == "menu")
+      overlay::SetOpen(true, overlay::InputMode::kMenu);
+    else if (arg == "walk")
+      overlay::SetOpen(true, overlay::InputMode::kWalk);
+    else if (arg == "watch")
+      overlay::SetOpen(true, overlay::InputMode::kWatch);
+    else
+      return Fail("menu needs menu, walk, watch or off");
+    Done();
   } else if (verb == "quit") {
     Finish("ok");
   } else {

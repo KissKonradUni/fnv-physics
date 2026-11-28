@@ -65,13 +65,23 @@ using DrawPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMIT
                                                     UINT);
 using DrawIndexedPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE,
                                                            INT, UINT, UINT, UINT, UINT);
+using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 struct DeviceOriginals {
+  ResetFn reset;
   CreateVertexShaderFn createVertexShader;
   SetVertexShaderFn setVertexShader;
   DrawPrimitiveFn drawPrimitive;
   DrawIndexedPrimitiveFn drawIndexedPrimitive;
 };
 Tables<DeviceOriginals> g_deviceTables;
+
+HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* self, D3DPRESENT_PARAMETERS* parameters) {
+  if (g_listener.beforeReset) g_listener.beforeReset();
+  const HRESULT result = g_deviceTables.Of(self)->reset(self, parameters);
+  PHYS_LOG("d3d9: Reset -> %08lX", static_cast<unsigned long>(result));
+  if (g_listener.afterReset) g_listener.afterReset(SUCCEEDED(result));
+  return result;
+}
 
 HRESULT STDMETHODCALLTYPE CreateVertexShaderHook(IDirect3DDevice9* self, const DWORD* function,
                                                  IDirect3DVertexShader9** shader) {
@@ -106,6 +116,8 @@ void PatchDevice(IDirect3DDevice9* device) {
   DeviceOriginals* originals = g_deviceTables.Add(device);
   if (!originals) return;  // this table is patched already
   void** vtable = *reinterpret_cast<void***>(device);
+  originals->reset = reinterpret_cast<ResetFn>(
+      PatchSlot(vtable, d3d9slot::kReset, reinterpret_cast<void*>(&ResetHook)));
   originals->createVertexShader = reinterpret_cast<CreateVertexShaderFn>(PatchSlot(
       vtable, d3d9slot::kCreateVertexShader, reinterpret_cast<void*>(&CreateVertexShaderHook)));
   originals->setVertexShader = reinterpret_cast<SetVertexShaderFn>(PatchSlot(

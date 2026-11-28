@@ -25,24 +25,40 @@ set(REFLECTCPP_USE_VCPKG OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/reflect-cpp EXCLUDE_FROM_ALL)
 target_compile_options(reflectcpp PRIVATE /W0)
 
+# Dear ImGui: core, the D3D9 renderer and the Win32 backend (key translation only).
+set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/external/imgui)
+add_library(imgui STATIC
+  ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp
+  ${IMGUI_DIR}/imgui_widgets.cpp
+  ${IMGUI_DIR}/backends/imgui_impl_dx9.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp)
+target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+# no IME, no system clipboard helpers beyond Win32's own; nothing reads imgui.ini
+target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS
+  IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+target_compile_options(imgui PRIVATE /W0 /EHsc)
+
 # --- the plugin ---------------------------------------------------------------------------
 add_library(fnv_physics SHARED
-  src/main.cpp
-  src/log.cpp
-  src/paths.cpp
+  src/actors.cpp
   src/census.cpp
   src/d3d9_hooks.cpp
   src/d3d9_slots_check.c
   src/iat.cpp
+  src/input_filter.cpp
+  src/log.cpp
+  src/main.cpp
+  src/overlay.cpp
+  src/paths.cpp
   src/report.cpp
   src/scene.cpp
+  src/screenshot.cpp
   src/selftest.cpp
   src/sm3.cpp
-  src/screenshot.cpp)
+  src/ui.cpp)
 target_include_directories(fnv_physics PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_options(fnv_physics PRIVATE /W4 /Oy- -Wno-unused-parameter
   $<$<COMPILE_LANGUAGE:CXX>:/EHsc /GR- /Zc:inline>)
-target_link_libraries(fnv_physics PRIVATE kernel32 user32 d3d9)
+target_link_libraries(fnv_physics PRIVATE imgui kernel32 user32 d3d9 dinput8 dxguid)
 set_target_properties(fnv_physics PROPERTIES PREFIX "" OUTPUT_NAME "fnv_physics")
 
 # --- checks -------------------------------------------------------------------------------

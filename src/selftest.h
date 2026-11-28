@@ -14,6 +14,7 @@
 //   census <frames>     trace skinned draws to geometry and actor over that many frames,
 //                       then write draws.tsv
 //   actors              write actors.txt: player and high-process actors, bones, skins
+//   menu <mode>         open the menu in mode menu|walk|watch, or close it with `off`
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.
 #pragma once

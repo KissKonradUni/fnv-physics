@@ -24,6 +24,16 @@ enum MenuType : uint32_t {
 };
 inline bool MenuVisible(MenuType type) { return Read<uint8_t>(kMenuVisibility + type) != 0; }
 
+// InterfaceManager* singleton (JIP GameUI.h InterfaceManager::GetSingleton); currentMode at
+// +0x0C: 1 in gameplay, 2 while a game menu (Pip-Boy, pause menu, dialogue...) is open.
+inline constexpr uintptr_t kInterfaceManagerSingleton = 0x011D8A80;
+inline constexpr uintptr_t kInterfaceCurrentMode = 0x0C;
+inline constexpr uint32_t kModeGameplay = 1;
+inline bool GameMenuOpen() {
+  const uintptr_t manager = Read<uintptr_t>(kInterfaceManagerSingleton);
+  return manager && Read<uint32_t>(manager + kInterfaceCurrentMode) != kModeGameplay;
+}
+
 // --- Renderer -----------------------------------------------------------------------------------
 // NiDX9Renderer* singleton (JIP netimmerse.h NiDX9Renderer::GetSingleton); the
 // IDirect3DDevice9* is its member at +0x288 (JIP: NiDX9Renderer::device).

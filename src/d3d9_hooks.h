@@ -21,6 +21,9 @@ struct Listener {
   void (*shaderSet)(IDirect3DVertexShader9* shader) = nullptr;
   // Before DrawPrimitive / DrawIndexedPrimitive reaches the device.
   void (*beforeDraw)(uint32_t primitives) = nullptr;
+  // Around IDirect3DDevice9::Reset: release DEFAULT-pool resources before, recreate after.
+  void (*beforeReset)() = nullptr;
+  void (*afterReset)(bool succeeded) = nullptr;
 };
 
 // Installs the GetProcAddress import hook; false (and logged) when the import is missing.

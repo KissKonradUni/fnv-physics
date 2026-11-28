@@ -6,6 +6,7 @@
 #include "src/engine.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
+#include "src/overlay.h"
 #include "src/selftest.h"
 
 namespace {
@@ -25,10 +26,10 @@ void OnMessage(NVSEMessagingInterface::Message* message) {
     case NVSEMessagingInterface::kMessage_OnFramePresent: {
       const bool loading = message->data && *static_cast<const int*>(message->data) != 0;
       phys::g_frame = phys::g_frame + 1;
-      if (g_selftest) {
-        phys::census::OnPresent();
-        phys::selftest::Present(loading);
-      }
+      if (g_selftest) phys::census::OnPresent();
+      phys::overlay::OnPresent(loading);
+      // after the menu is drawn, so a self-test screenshot shows it
+      if (g_selftest) phys::selftest::Present(loading);
       break;
     }
     case NVSEMessagingInterface::kMessage_DeferredInit:
@@ -39,6 +40,7 @@ void OnMessage(NVSEMessagingInterface::Message* message) {
       break;
     case NVSEMessagingInterface::kMessage_ExitGame:
     case NVSEMessagingInterface::kMessage_ExitGame_Console:
+      phys::overlay::Stop();
       PHYS_LOG("exit");
       break;
     default: break;
@@ -85,7 +87,10 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
     listener.shaderSet = &phys::census::OnShaderSet;
     listener.beforeDraw = &phys::census::OnDraw;
   }
+  listener.beforeReset = &phys::overlay::BeforeReset;
+  listener.afterReset = &phys::overlay::AfterReset;
   phys::d3d9hook::Install(listener);
+  phys::overlay::Start();
   PHYS_LOG("loaded%s", g_selftest ? " (self-test)" : "");
   return true;
 }
