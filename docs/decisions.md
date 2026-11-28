@@ -415,3 +415,9 @@ docs/shader-census.md has the numbers.
 
 - The owner keeps inflate as it is, ±5, no clamp and no warning: folding is visible while
   tuning and is the user's call. Performance in play: "surprisingly minimal" impact.
+
+## 2026-11-29 — Owner play test
+
+- The owner played with the finished mod: it works well, with no issues, no crashes and no
+  odd physics. This closes the owner's part of the M2, M3 and M5 acceptance (input modes,
+  feel, tuning). Windows (open point 1) is still unchecked.
