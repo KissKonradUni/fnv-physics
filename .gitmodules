@@ -1,0 +1,6 @@
+[submodule "external/reflect-cpp"]
+	path = external/reflect-cpp
+	url = https://github.com/getml/reflect-cpp.git
+[submodule "external/imgui"]
+	path = external/imgui
+	url = https://github.com/ocornut/imgui.git

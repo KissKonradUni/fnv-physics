@@ -1,0 +1,108 @@
+# Decisions
+
+Newest last. Each entry: what was chosen, why, what was rejected.
+
+## 2026-11-28 — Approach (owner questionnaire)
+
+- **Scope v1:** breasts, buttocks and holstered weapons; the bone list is generic in the
+  config. Actors: the player plus high-process actors within a distance, closest first,
+  capped. Groups are matched **by skeleton**, with an optional sex filter per group.
+- **Weapons:** only the weapons the game already shows on the actor (holstered) get sway.
+  Showing extra, non-equipped weapons on the back is out of scope.
+- **Deformation fully at run time on the GPU**, so nothing depends on body mods beyond the
+  skeleton. Oriented ellipsoids attached to any bone, editable in the menu (bone, size,
+  orientation, weight, falloff). Normal correction only if the missing correction is visible.
+  Done at the D3D9 level (vertex-shader bytecode patching at creation, per-draw constants).
+  Rejected:
+  - a Vulkan layer: it cannot tell which actor a draw belongs to, and it would be DXVK-only;
+  - an offline auto-weighter writing NIF copies: it must be re-run whenever mods change,
+    and it depends on per-mesh weights again.
+- **Default: bones are not moved for soft-body groups.** The body and the armor over it
+  then deform by the same field and do not clip into each other. Driving the real bone
+  for natively weighted meshes is an optional per-group mode.
+- **Physics:** Verlet integration with a fixed step. Several ellipsoids per region, with
+  "follow", avoid the rigid one-bone look. SIMD (SSE2, later AVX) after the scalar version
+  works. No collisions in v1; the defaults should not move so far that they clip badly.
+- **UI:** ImGui on **Home**. Buttons in the menu choose how it takes input from the game
+  (menu / walk / watch, plus pause). Plain ImGui with a theme first, fancy later. If ImGui
+  cannot get there, RmlUi with our own D3D9 renderer is the fallback. Browser engines are
+  rejected because they run helper processes.
+- **Config:** a text file next to the DLL. INI if it is enough. If not, a fast, small
+  library; the owner likes reflect-cpp. No body presets: profiles per skeleton only, made
+  for the installed setup. (Proposal in DESIGN.md §10: TOML via reflect-cpp from the start.)
+- **Dependencies:** xNVSE required. The skeleton is a required data dependency. Other mods
+  are used through their interfaces where they offer something; their code is not copied.
+- **Project:** C++23, clang-cl, `git init`, GPLv3, plugin `fnv_physics`. Self-test mode
+  inside the plugin, run through `modlink play --headless`. Deployment through modlink's
+  `extra =` development tree.
+- **Python:** the agent may use inline or one-off Python while working. Nothing in the
+  build, the deployment or the running game may need it.
+
+## 2026-11-28 — Shader Loader is a neighbour, not a source
+
+Fallout Shader Loader (installed; LGPL-2.1) replaces the engine's shader-creation function
+`0xBE0FE0` with a jump and ends in `IDirect3DDevice9::CreateVertexShader`. We patch at that
+device method, so its loose shaders are patched like packaged ones. We never hook `0xBE0FE0`,
+and we listen for its `SL_ShaderRefresh` message to reset our table of patched shaders. Its
+code is not copied.
+
+## 2026-11-28 — Owner answers to the design draft
+
+- **Config is JSON through reflect-cpp** (bundled yyjson: small and fast, one dependency).
+  It was chosen over TOML (needs toml++ besides reflect-cpp) and INI (cannot hold nested
+  lists of ellipsoids cleanly). The file is mostly written by the menu, so missing comments
+  matter little.
+- **Real bones of skinned meshes are never moved**; soft-body groups act only through the
+  ellipsoids. The optional "drive bone" mode was dropped.
+- **Falloff:** from the ellipsoid's origin, with a strength and an exponent,
+  `w = max(1 − u², 0)^falloff`. This replaces the smoothstep/hardness form.
+- **Input:** the renderer project's DirectInput filter, which the owner found reliable, in
+  three modes (menu / walk / watch). There is no world pause.
+- **First person:** the third-person body is not drawn at all (shadow included), so the
+  player is simulated only in third person.
+- **Tests use the newest save of the current run** (`Saves\FNVPlay\`) and must not harm any
+  save. CASM autosaves into that folder, so every self-test runs under a save guard: copy,
+  hash, compare, restore.
+- **Register budget and device timing** are decided by the agent from the M1 measurements.
+- **Reference checkout:** the renderer project was re-cloned to
+  `/mnt/hdd/Programming/CPP/fnv-renderer-modernization` (shelved, at "Shelve the renderer;
+  the installation moves to modlink"). Its `external/` is not fetched yet; the older
+  checkout still holds those sources.
+
+## 2026-11-28 — M0 foundation
+
+- **Crash reports come from CrashLogger**, which is installed: no crash handler of our own
+  competes with it for the unhandled-exception filter.
+- **Reused from the owner's renderer project** (origin noted in each file): the xNVSE API
+  header, the line logger and file helpers (adapted), back-buffer screenshots, the menu and
+  loading checks of its control plugin.
+- **Self-test inside the plugin**, started by `FNV_PHYSICS_SELFTEST` (modlink starts the game
+  directly through gamescope and Proton, so the environment reaches it). The renderer's
+  harness (file channel + `fnvrun`) was not revived: one script file per run is enough here.
+- **Save guard** (`tools/saveguard.sh`, tested by `tests/saveguard_test.sh` on a throwaway
+  folder) around every launch. The owner also keeps a tarball of the save folder on the
+  desktop (`FalloutNV-Saves-20261128-165629.tar.gz.bak`).
+- **Game detection by argv[0]:** the game's process name is `[FNV] Main` (a mod names its
+  main thread), so name matching missed the running game. `tools/gamecheck.sh` matches the
+  Windows path Wine puts in argv[0].
+- **HairPatcher's startup popup is off** (owner request): `ini = ... [Options] Message = 0` in
+  its recipe, plus the same key in the game-written copy in modlink's overwrite tree, which
+  wins at deploy (its other keys, e.g. `Mirror=1`, were left as the game wrote them).
+- **`dismiss` at the main menu:** the loading-menu flag stays set until the first load, so
+  only a loading screen outside the main menu counts as busy there.
+- **reflect-cpp v0.27.1 + bundled yyjson** builds with clang-cl for i686 and round-trips JSON
+  (`reflect_smoke`, run under a private Wine prefix by `tools/wine-run.sh`).
+- Pins: ImGui v1.93.1, reflect-cpp v0.27.1 (submodules).
+- Result: `tests/selftest/boot.txt` boots, loads the owner's quicksave, takes screenshots and
+  quits in about 17 s; the guard reported the saves untouched.
+
+## 2026-11-28 — Test resolution without touching the profile
+
+Owner: previews should run at 1280x720 or 1920x1080, not the profile's 3440x1440. modlink
+sizes gamescope from the INI and the game renders at `iSize W/H`. Plugins load at CRT start-up,
+before WinMain reads the INIs, so in self-test runs the plugin swaps the exe's
+`GetPrivateProfileIntA` import and answers `[Display] iSize W/H` (default 1920x1080,
+`tools/selftest.sh --size`). It also drops the exe's `WritePrivateProfileStringA` calls for the
+run, so the test size can never be written into the owner's profile INIs. Rejected: a modlink
+test profile (switching redeploys, and a crash would leave the owner on it); editing the
+profile INIs (the owner's files).

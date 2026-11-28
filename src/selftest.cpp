@@ -1,0 +1,282 @@
+// See selftest.h. Menu and loading checks follow the owner's renderer control plugin
+// (plugin/control/channel.cpp, GPLv3).
+#include "src/selftest.h"
+
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "src/engine.h"
+#include "src/iat.h"
+#include "src/log.h"
+#include "src/nvse_api.h"
+#include "src/paths.h"
+#include "src/screenshot.h"
+
+namespace phys::selftest {
+namespace {
+
+// The main menu needs a moment after it first shows before the console accepts commands
+// (renderer control plugin, measured: 60 ticks).
+constexpr uint32_t kMenuSettleTicks = 60;
+constexpr uint32_t kDefaultCalmFrames = 60;
+constexpr ULONGLONG kDismissQuietMs = 3000;  // no message box for this long: drained
+constexpr ULONGLONG kDismissIntervalMs = 200;
+constexpr uint32_t kDismissLimit = 32;
+constexpr ULONGLONG kDefaultDeadlineMs = 120'000;
+constexpr ULONGLONG kLoadDeadlineMs = 300'000;  // a save load on a cold cache
+
+const NVSEConsoleInterface* g_console = nullptr;
+std::string g_out;
+std::vector<std::string> g_lines;
+size_t g_next = 0;
+bool g_active = false, g_finished = false;
+
+enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot };
+Pending g_pending = Pending::None;
+std::string g_current;  // the command being run, for messages
+ULONGLONG g_deadline = 0, g_until = 0;
+uint32_t g_target = 0, g_menuTicks = 0, g_calmFrames = 0, g_dismissed = 0;
+ULONGLONG g_quietSince = 0, g_lastDismiss = 0;
+bool g_shotDone = false, g_shotOk = false;
+std::string g_shotPath, g_shotDetail;
+
+void Finish(const std::string& result) {
+  g_finished = true;
+  g_pending = Pending::None;
+  WriteFileAtomic(g_out + "\\result", result + "\n");
+  PHYS_LOG("selftest: %s", result.c_str());
+  g_console->RunScriptLine("qqq", nullptr);
+}
+
+void Fail(const std::string& why) {
+  Finish("fail: line " + std::to_string(g_next) + " (" + g_current + "): " + why);
+}
+
+void Done(const std::string& detail = {}) {
+  PHYS_LOG("selftest: ok %s", detail.c_str());
+  g_pending = Pending::None;
+}
+
+std::string Trim(std::string text) {
+  while (!text.empty() && (text.back() == '\r' || text.back() == ' ' || text.back() == '\t'))
+    text.pop_back();
+  size_t start = 0;
+  while (start < text.size() && (text[start] == ' ' || text[start] == '\t')) ++start;
+  return text.substr(start);
+}
+
+bool Console(const std::string& line) {
+  if (line.find(';') != std::string::npos) {
+    Fail("';' would start a comment in a console script line");
+    return false;
+  }
+  // A compile failure still reports success: the return value only covers the call itself.
+  if (!g_console->RunScriptLine(line.c_str(), nullptr)) {
+    Fail("console rejected the line");
+    return false;
+  }
+  return true;
+}
+
+void StartCommand(const std::string& line) {
+  g_current = line;
+  PHYS_LOG("selftest: > %s", line.c_str());
+  const size_t space = line.find(' ');
+  const std::string verb = line.substr(0, space);
+  const std::string arg = space == std::string::npos ? "" : Trim(line.substr(space + 1));
+  const ULONGLONG now = GetTickCount64();
+  g_deadline = now + kDefaultDeadlineMs;
+
+  if (verb == "waitmenu") {
+    g_menuTicks = 0;
+    g_pending = Pending::WaitMenu;
+  } else if (verb == "dismiss") {
+    g_dismissed = 0;
+    g_quietSince = now;
+    g_lastDismiss = 0;
+    g_pending = Pending::Dismiss;
+  } else if (verb == "load") {
+    if (arg.empty()) return Fail("load needs a save name");
+    if (Console("load " + arg)) Done();
+  } else if (verb == "waitload") {
+    g_target = arg.empty() ? kDefaultCalmFrames : uint32_t(std::strtoul(arg.c_str(), nullptr, 10));
+    g_calmFrames = 0;
+    g_deadline = now + kLoadDeadlineMs;
+    g_pending = Pending::WaitLoad;
+  } else if (verb == "wait") {
+    g_until = now + std::strtoull(arg.c_str(), nullptr, 10);
+    g_deadline = g_until + kDefaultDeadlineMs;
+    g_pending = Pending::WaitMs;
+  } else if (verb == "con") {
+    if (Console(arg)) Done();
+  } else if (verb == "shot") {
+    if (arg.empty() || arg.find_first_of("\\/:. ") != std::string::npos)
+      return Fail("shot needs a plain name");
+    g_shotPath = g_out + "\\shots\\" + arg + ".bmp";
+    g_shotDone = false;
+    g_pending = Pending::Shot;
+  } else if (verb == "quit") {
+    Finish("ok");
+  } else {
+    Fail("unknown command");
+  }
+}
+
+// --- Test display size, and no INI writes ---------------------------------------------------
+// Self-test runs only. The game reads integer settings through its import of
+// GetPrivateProfileIntA (decomp INISettingCollection::ReadSetting 0x00C44280: section, key,
+// default, file). Plugins load at CRT start-up, before WinMain reads the INIs, so answering
+// [Display] iSize W/H here sets the render size without touching the owner's profile files.
+// The game's own INI writes are dropped for the whole run, so the test size can never be
+// written back. Other modules' INI calls go through their own imports and are not affected.
+using GetPrivateProfileIntFn = UINT(WINAPI*)(LPCSTR, LPCSTR, INT, LPCSTR);
+using WritePrivateProfileStringFn = BOOL(WINAPI*)(LPCSTR, LPCSTR, LPCSTR, LPCSTR);
+GetPrivateProfileIntFn g_getInt = nullptr;
+WritePrivateProfileStringFn g_writeString = nullptr;
+int g_width = 0, g_height = 0;
+volatile LONG g_droppedWrites = 0;
+
+UINT WINAPI TestGetPrivateProfileInt(LPCSTR section, LPCSTR key, INT fallback, LPCSTR file) {
+  if (section && key && _stricmp(section, "Display") == 0) {
+    if (_stricmp(key, "iSize W") == 0) return UINT(g_width);
+    if (_stricmp(key, "iSize H") == 0) return UINT(g_height);
+  }
+  return g_getInt(section, key, fallback, file);
+}
+
+BOOL WINAPI TestWritePrivateProfileString(LPCSTR section, LPCSTR key, LPCSTR, LPCSTR file) {
+  if (InterlockedIncrement(&g_droppedWrites) <= 8)
+    PHYS_LOG("selftest: dropped the game's INI write [%s] %s (%s)", section ? section : "",
+             key ? key : "", file ? file : "");
+  return TRUE;
+}
+
+void InstallTestIni() {
+  void* exe = GetModuleHandleA(nullptr);
+  void** write = iat::FindImport(exe, "kernel32.dll", "WritePrivateProfileStringA");
+  g_writeString = reinterpret_cast<WritePrivateProfileStringFn>(
+      iat::Patch(write, reinterpret_cast<void*>(&TestWritePrivateProfileString)));
+  PHYS_LOG("selftest: game INI writes %s", g_writeString ? "dropped" : "NOT blocked (no import)");
+
+  const std::string size = EnvValue("FNV_PHYSICS_SIZE");
+  if (size.empty()) return;
+  if (std::sscanf(size.c_str(), "%dx%d", &g_width, &g_height) != 2 || g_width <= 0 ||
+      g_height <= 0) {
+    PHYS_LOG("selftest: FNV_PHYSICS_SIZE=%s is not WxH; using the profile's size", size.c_str());
+    return;
+  }
+  void** read = iat::FindImport(exe, "kernel32.dll", "GetPrivateProfileIntA");
+  g_getInt = reinterpret_cast<GetPrivateProfileIntFn>(
+      iat::Patch(read, reinterpret_cast<void*>(&TestGetPrivateProfileInt)));
+  if (g_getInt)
+    PHYS_LOG("selftest: display size %dx%d", g_width, g_height);
+  else
+    PHYS_LOG("selftest: cannot hook GetPrivateProfileIntA; using the profile's size");
+}
+
+}  // namespace
+
+bool Start(const NVSEConsoleInterface* console) {
+  const std::string script = EnvPath("FNV_PHYSICS_SELFTEST");
+  if (script.empty()) return false;
+  InstallTestIni();
+  g_console = console;
+  g_out = EnvPath("FNV_PHYSICS_OUT");
+  if (g_out.empty()) g_out = LogDir();
+  MakeDirs(g_out + "\\shots");
+  std::string text;
+  if (!ReadFile(script, text)) {
+    PHYS_LOG("selftest: cannot read %s", script.c_str());
+    WriteFileAtomic(g_out + "\\result", "fail: cannot read the script\n");
+    return false;
+  }
+  size_t start = 0;
+  while (start <= text.size()) {
+    const size_t end = text.find('\n', start);
+    g_lines.push_back(Trim(text.substr(start, end == std::string::npos ? end : end - start)));
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  g_active = true;
+  PHYS_LOG("selftest: %s, %zu lines, output %s", script.c_str(), g_lines.size(), g_out.c_str());
+  return true;
+}
+
+void Tick() {
+  if (!g_active || g_finished) return;
+  const bool loading = engine::MenuVisible(engine::kMenuLoading);
+  const bool startMenu = engine::MenuVisible(engine::kMenuStart);
+  const ULONGLONG now = GetTickCount64();
+
+  if (g_pending == Pending::None) {
+    while (g_next < g_lines.size() && (g_lines[g_next].empty() || g_lines[g_next][0] == '#'))
+      ++g_next;
+    if (g_next >= g_lines.size()) return Finish("ok");
+    const std::string line = g_lines[g_next++];
+    StartCommand(line);
+    return;
+  }
+  if (now > g_deadline) return Fail("deadline passed");
+
+  switch (g_pending) {
+    case Pending::WaitMenu:
+      // the loading-menu flag stays set at the main menu until the first load: not tested
+      g_menuTicks = startMenu ? g_menuTicks + 1 : 0;
+      if (g_menuTicks >= kMenuSettleTicks) Done();
+      break;
+    case Pending::Dismiss:
+      // At the main menu the loading flag is still set from startup: only a loading screen
+      // outside the main menu counts as busy.
+      if (loading && !startMenu) {
+        g_quietSince = now;
+      } else if (engine::MenuVisible(engine::kMenuMessage)) {
+        g_quietSince = now;
+        if (now - g_lastDismiss >= kDismissIntervalMs) {
+          if (++g_dismissed > kDismissLimit) return Fail("message boxes did not drain");
+          // JIP LN's CloseActiveMenu closes the box and advances queued notifications.
+          if (!Console("CloseActiveMenu")) return;
+          g_lastDismiss = now;
+        }
+      } else if (now - g_quietSince >= kDismissQuietMs) {
+        Done("dismissed " + std::to_string(g_dismissed));
+      }
+      break;
+    case Pending::WaitLoad:
+      if (g_calmFrames >= g_target) Done();
+      break;
+    case Pending::WaitMs:
+      if (now >= g_until) Done();
+      break;
+    case Pending::Shot:
+      if (g_shotDone) {
+        if (g_shotOk)
+          Done(g_shotDetail);
+        else
+          Fail(g_shotDetail);
+      }
+      break;
+    case Pending::None: break;
+  }
+}
+
+void Present(bool loading) {
+  if (!g_active || g_finished) return;
+  const bool busy = loading || engine::MenuVisible(engine::kMenuLoading) ||
+                    engine::MenuVisible(engine::kMenuStart);
+  g_calmFrames = busy ? 0 : g_calmFrames + 1;
+  if (g_pending == Pending::Shot && !g_shotDone) {
+    if (engine::MenuVisible(engine::kMenuMessage)) {
+      g_shotOk = false;
+      g_shotDetail = "a message box is open";
+    } else {
+      g_shotOk = SaveBackBuffer(g_shotPath, g_shotDetail);
+    }
+    g_shotDone = true;
+  }
+}
+
+}  // namespace phys::selftest

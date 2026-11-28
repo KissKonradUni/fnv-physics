@@ -1,0 +1,17 @@
+# The style the hand-written code already follows: Google base, 100 columns.
+BasedOnStyle: Google
+ColumnLimit: 100
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+BinPackArguments: true
+BinPackParameters: true
+IncludeBlocks: Preserve
+SortIncludes: Never
+SpacesBeforeTrailingComments: 2
+InsertNewlineAtEOF: true

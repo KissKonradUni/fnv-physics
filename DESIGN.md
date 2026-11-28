@@ -1,0 +1,327 @@
+# Design
+
+Status: draft for the owner's review (2026-11-28). Nothing is implemented yet. Decisions
+taken in the questionnaire are in `docs/decisions.md`; open points are at the end.
+
+## 1. What the mod does
+
+- **Soft-body regions** (breasts and buttocks first) are described by **oriented ellipsoids**
+  attached to skeleton bones. Each ellipsoid has a simulated particle; its lag behind the
+  bone it is attached to becomes a displacement. On the GPU, every skinned vertex inside
+  the ellipsoid moves by that displacement, scaled by a smooth falloff. The body, armor,
+  clothing and their shadows all deform the same way, so no body or armor mod with extra
+  weights is needed, and body and armor deform alike instead of clipping through each other.
+- **Holstered weapons** the game already shows on the actor (rifle on the back, pistol in
+  the holster) sway as a damped pendulum while holstered. Drawn weapons are left alone.
+- **In-game menu** (Home): edit everything live, inspect actors and meshes, see the
+  ellipsoids in the world, choose how the menu takes input from the game.
+- **Profiles per skeleton:** groups are matched by the skeleton an actor uses, with an
+  optional sex filter per group. The first profile is made for the installed skeleton
+  (Robert's NVCS-based `characters\_male\skeleton.nif`).
+
+## 2. Dependencies
+
+| Dependency | Kind | What we use |
+| --- | --- | --- |
+| xNVSE | required | plugin loading; messaging (`MainGameLoop`, `OnFramePresent`, load/exit); console interface (self-test); `NVSETogglePlayerControlsInterface` (input capture, not savebaked, per mod name); event manager native handlers (load, equip, unequip) to invalidate caches |
+| NVCS-compatible skeleton (installed: Robert's) | required data | the bones ellipsoids attach to (`Bip01 Spine2`, `Bip01 Pelvis`, `breast.L/R`, `Bip01 L/R Buttock`, `Weapon`, ...). Missing bones are shown in the menu, and the group is inactive for that actor |
+| Dear ImGui | library, pinned submodule (MIT) | the menu: core + our input glue + the stock DX9 backend |
+| reflect-cpp (with its bundled yyjson) | library, pinned submodule (MIT) | config as JSON, (de)serialised from plain structs; the same structs drive the editor widgets |
+| the owner's renderer project | own code, GPLv3 | its DirectInput filter (`plugin/renderer/input_filter.*`), which the owner found to work well, may be reused with its origin noted |
+| JIP LN NVSE | not required for now | nothing it offers is callable cheaply from C++ for the per-frame work. Its headers are a layout reference, re-verified against the decomp. Revisit if a script-facing feature (e.g. per-NPC overrides from scripts) wants its functions |
+| Fallout Shader Loader (LGPL-2.1) | optional neighbour, not copied | it takes over the engine's `BSShader::CreateVertexShader` (`0xBE0FE0`, a jump at its entry): loose file or package bytecode, then a plain `device->CreateVertexShader`. We patch at that device call, downstream of it, so loose replacements are patched too. We must never hook `0xBE0FE0` ourselves. Its NVSE message `SL_ShaderRefresh` (sent when shaders are reloaded) tells us to drop our table of patched shaders. It loads packages on demand, so shaders are also created after startup |
+| NVTF, Stewie's Tweaks, others | compatibility audit | NVTF touches D3DX imports and, with `bUseFlipModel` (off here), the D3D9 creation calls. Every hook of ours is audited against the load order before it is added (game-map.md) |
+
+Not used: body mods (the sphere approach replaces their weights), kNVSE, MCM.
+
+## 3. Frame timeline (main thread)
+
+1. **`MainGameLoop` (xNVSE), before the game's update.** Gather actors, step the simulation
+   with the previous frame's bone world transforms, compute per-mesh displacement
+   constants, write holstered-weapon node rotations. The engine's own update then carries
+   node changes into this frame's pose. The simulation lags by one frame, but bones and body
+   never separate. Bone positions are read, not written, except for weapon sway.
+2. **Game update and scene render.** For each draw with a patched shader (§5), the
+   `DrawIndexedPrimitive` hook looks up the geometry being drawn and uploads its
+   ellipsoid constants (or zeros).
+3. **`OnFramePresent` (xNVSE), before Present.** Draw the overlay (ImGui, state block saved
+   and restored), take self-test screenshots.
+
+Time comes from the game's timer (`TimeGlobal` seconds passed): nothing moves while paused,
+VATS slow motion slows the physics, and menus freeze it.
+
+## 4. Simulation
+
+**Particles: Verlet with a fixed step.** Default 120 Hz, accumulator over the game's frame
+time, at most 8 substeps per frame, positions interpolated between the last two steps for
+display. Per ellipsoid:
+
+```
+target  = anchorWorld ⊗ restCentre                      (where the region sits when rigid)
+accel   = stiffness · (target − x) + gravity · down
+x'      = x + (x − xPrev) · (1 − damping) + accel · dt²
+x'      = target + clampToLimitEllipsoid(anchorRot⁻¹ · (x' − target)) in anchor axes
+offset  = axisScale ⊙ (anchorRot⁻¹ · (x' − target)) / anchorScale   (anchor-local)
+```
+
+- **No "one bone per breast" look:** a region can have several ellipsoids (e.g. a broad,
+  stiff base and a smaller, softer tip). An ellipsoid may **follow** another one: its target
+  includes the followed ellipsoid's offset, which gives a short chain with a gradient. Its
+  uploaded displacement is incremental (relative to the followed one), so overlapping
+  falloffs add up to the right total instead of counting the base twice.
+- **Stability:** a particle resets to its target on load, cell change, 3D reload, or when
+  its target jumps further than a reset distance in one frame (teleport, ragdoll snap).
+- **Weapon sway:** one particle at the weapon's tip (pivot + length along the weapon). The
+  rotation from rest to simulated tip direction, limited to a maximum angle, is applied to
+  the local rotation of the weapon model node under the `Weapon` bone. Active only while
+  the weapon is holstered (base process `IsWeaponOut` is false); it eases back to rest when
+  drawn. The weapon model node's transform is not driven by animation, so a value written
+  before the update survives it. If M1 shows otherwise, this moves to a post-animation point.
+- **Data layout:** particles in structure-of-arrays form so the step can use SSE2 (always
+  present on hardware running FNV under DXVK) and later AVX with runtime dispatch. Scalar
+  first.
+
+## 5. GPU deformation
+
+### Shader patching (at `CreateVertexShader`)
+
+A vertex shader is patched when it declares `BLENDINDICES` or `BLENDWEIGHT` inputs
+(skinned), is `vs_2_0` or later, has enough free temporaries, does not touch our constant
+range, and stays within the instruction-slot limit after patching. Otherwise it is created
+unchanged and counted.
+
+The patch reads the bind-pose position `v_pos` once into a free temporary, displaces it,
+and redirects every later read of `v_pos` to that temporary. The rest of the shader
+(skinning, projection, fog, the shadow-map variants) runs unchanged, so everything
+downstream is consistent. Per ellipsoid, in mesh (bind) space:
+
+```
+u      = M · (p, 1)                  3 × dp4: unit-ellipsoid coordinates (3×4 affine, 3 registers)
+t      = max(1 − u·u, 0)             1 at the origin, 0 on the surface and outside
+w      = t ^ D.w                     falloff exponent (> 0): 1 is soft, higher is tighter
+p.xyz += D.xyz · w                   D.xyz = strength · displacement in mesh space (1 register)
+```
+
+So the influence is a falloff from the ellipsoid's origin with a strength and an exponent.
+That is about 9 instructions (12 slots, `pow` takes 3) and 4 constant registers per
+ellipsoid, plus one register of constants (0, 1). Each instruction reads at most one constant register (the
+conservative `vs_2_0` rule), and no `_sat` modifier is used. With zero constants the
+result is exactly `v_pos`, so a patched shader drawing something we do not deform is
+unchanged. Unrolled or `loop aL`/`rep` form, the free constant range and the maximum
+ellipsoid count per draw (target: 6) are chosen from the M1 shader census.
+
+Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same
+falloff gradient can rotate them later.
+
+### Per-draw constants
+
+- **Which geometry is drawn:** the engine publishes the current `BSRenderPass*` (geometry at
+  `+0`) before it draws a pass (renderer project measurement: every draw had one). The
+  hook maps that geometry to a record built in step 1. No record means zeros.
+- **Where an ellipsoid is in a given mesh:** an ellipsoid is attached to a skeleton bone
+  `B` (any bone, e.g. `breast.L` or `Bip01 Spine2`). For each skinned geometry of the actor,
+  find the nearest ancestor-or-self `A` of `B` that is in the geometry's skin bone list.
+  `NiSkinData` gives `A`'s skin-to-bone transform `S_A` (mesh → A space). The skeleton gives
+  the rest chain `A → B`. Then `M = unitEllipsoid ∘ restChain⁻¹ ∘ S_A` and
+  `D = S_A.rot⁻¹ · (chain rotation · offset) / scale`. A geometry whose skin has none of
+  `B`'s ancestors gets no entry for that ellipsoid (feet, head).
+- **Real bones of skinned meshes are never moved.** A body weighted to `breast.L` deforms
+  only by the ellipsoids, exactly like the armor over it, so the two stay together.
+  Holstered-weapon sway writes the weapon model's node, which is not a skin bone.
+- **Cost:** constants are uploaded only for patched-shader draws (a few hundred per frame),
+  and records are recomputed once per frame per geometry. The GPU cost is about 70 extra
+  ALU instructions per vertex on skinned shaders only.
+
+### Device access
+
+Patching needs to see shader creation, so the hook must exist before the game creates
+its shaders. In order of preference, decided in M1 by measuring when xNVSE loads us
+relative to device creation:
+
+1. the device already exists at load (`NiDX9Renderer` singleton → device) and shaders are
+   created later: patch its vtable directly;
+2. otherwise wrap device creation (the game's `Direct3DCreate9` import → `CreateDevice`),
+   after auditing NVTF's flip-model path and other D3D9 hooks.
+
+Shader names (for the census and the menu) are not visible at the device. They come from
+hashing the bytecode against the game's shader packages, read once on a worker. Not from
+hooking the engine's shader creation, which belongs to Shader Loader.
+
+Hooked device methods: `CreateVertexShader`, `SetVertexShader` (tracks whether the bound
+shader is patched), `DrawIndexedPrimitive` (and `DrawPrimitive` if the census finds skinned
+draws there), `Reset` (overlay resources). Present is not hooked: `OnFramePresent` serves the
+overlay.
+
+## 6. Actors and lifetime
+
+- **Candidates:** the player in third person (the third-person body is not drawn in first
+  person, shadow included, so it is skipped there) and the process manager's high-process
+  actors within a distance (default 4096
+  units), closest first, capped (default 16).
+- **Matching:** the actor's skeleton path (race/NPC model data) selects a profile; a group is
+  active when its bones exist in that skeleton and its sex filter (if any) matches.
+- **Safety:** engine objects kept across frames (bones, geometries) hold a reference
+  (NiRefObject count), released on the main thread. Actors are only dereferenced when they
+  come from this frame's process list. Records are invalidated by xNVSE load/equip events
+  and by cheap per-frame checks (root node pointer, child counts), plus a slow periodic
+  rescan. A layout or pointer that fails validation drops that actor to vanilla.
+
+## 7. Menu and input
+
+**ImGui first, fancy later.** Start with ImGui and a custom theme. The plan for "fancy" is
+ImGui with its own drawing (fonts, icons, gradients, animated transitions through draw
+lists), which covers most needs. If that is not enough, the fallback is **RmlUi**
+(HTML/CSS-like, MIT) with a D3D9 render interface of our own. Browser engines (Ultralight,
+CEF) are rejected: heavy, and they run helper processes.
+
+**Input capture modes**, switchable with buttons in the menu header (default remembered):
+
+| Mode | Mouse | Keyboard | Game |
+| --- | --- | --- | --- |
+| Menu | menu | menu | movement, look, combat, Pip-Boy, POV, VATS disabled |
+| Walk | menu | game (walk around to watch the physics) | look and combat disabled |
+| Watch | game | game | menu visible, not interactive |
+
+There is no world pause.
+
+- **Blocking game input: the DirectInput filter** from the owner's renderer project. In
+  play, window messages never reached that project's window procedure, while mouse look,
+  Esc and `~` still reached the game through xNVSE's player controls. The filter creates
+  its own DirectInput 8 object from dinput8's real export, then patches the real device
+  method table (`GetDeviceState`/`GetDeviceData`, slots 9/10) underneath xNVSE's wrapper.
+  While it is active and the game is in the foreground, the game, xNVSE and other mods see
+  zeroed keyboard and mouse state, and buffered presses and movement are dropped. Releases
+  pass, so nothing sticks; gamepads pass. Key changes and the wheel are handed to ImGui
+  (keys as synthesized messages, text through `ToUnicode`).
+  - Menu mode filters keyboard and mouse.
+  - Walk mode filters the mouse and passes movement keys.
+  - Watch mode filters nothing.
+- **Cursor:** ImGui's own, positioned from the game window's cursor, because the game hides
+  the system one.
+- **Closing:** Home toggles. The menu closes and the filter turns off on focus loss, load,
+  game menus (Pip-Boy, pause menu) and exit.
+
+**Contents:**
+
+- **Profiles:** skeleton → groups → ellipsoids. The editor has:
+  - a bone picker filled from the actor's actual skeleton, and "seed from bone" to place an
+    ellipsoid at a bone's rest position;
+  - position, rotation, radii, strength, falloff exponent, stiffness, damping, gravity,
+    limit, axis scale and follow.
+- **Actors:** the simulated actors with distance, skeleton and matched groups. Per mesh:
+  skinned or not, shader patched or not, which anchor bone was used, active ellipsoids.
+- **Debug:**
+  - ellipsoid wireframes and particles in 3D for the selected actor;
+  - a "kick" impulse and a freeze;
+  - timings (simulation µs, patched draws, constant uploads) and shader patch counts.
+- **Settings:** hotkey, default input mode, actor cap, distance, step rate, global enables.
+- Save / revert / reset to defaults, with an unsaved-changes marker.
+
+## 8. Config and self-test
+
+**Config:** `Data/NVSE/Plugins/fnv_physics.json`, through reflect-cpp (its bundled yyjson is
+small and fast). The file is mostly written by the menu, so JSON having no comments does not
+matter much. modlink copies `*.json` instead of linking it, so saving from the menu never
+writes into the repository, and the game-written copy is kept in modlink's overwrite tree.
+Proposed shape (placeholder numbers until M3/M5 tuning):
+
+```json
+{
+  "general": { "hotkey": "Home", "input_mode": "walk", "max_actors": 16,
+               "max_distance": 4096.0, "step_hz": 120 },
+  "profiles": [{
+    "skeleton": "characters\\_male\\skeleton.nif",
+    "groups": [{
+      "name": "Breasts", "kind": "soft_body", "sex": "female",
+      "ellipsoids": [{
+        "name": "L base", "bone": "breast.L",
+        "position": [0, 0, 0], "rotation": [0, 0, 0], "radii": [6, 5, 5],
+        "strength": 1.0, "falloff": 1.5,
+        "stiffness": 120.0, "damping": 0.15, "gravity": 0.0,
+        "limit": [3, 3, 3], "axis_scale": [1, 1, 1], "follow": ""
+      }]
+    }, {
+      "name": "Holstered weapon", "kind": "weapon_sway", "bone": "Weapon",
+      "length": 30.0, "max_angle": 12.0, "stiffness": 60.0, "damping": 0.2
+    }]
+  }]
+}
+```
+
+- `bone` is any skeleton bone; per mesh it resolves to the nearest ancestor-or-self the mesh
+  is skinned to.
+- `position` is bone-local, in game units; `rotation` is in degrees.
+- `follow` names another ellipsoid of the group.
+- `sex` is optional: matching is by skeleton first.
+
+Slider ranges sit next to the struct fields, so the schema and the editor cannot drift apart.
+
+**Self-test** (development only, off unless `FNV_PHYSICS_SELFTEST` names a script):
+
+- Script lines: `load <save>`, `waitload`, `wait <ms>`, `con <console line>`, `shot <name>`,
+  `menu <mode|off>`, `kick <ellipsoid>`, `dump`, `quit`. The script never saves.
+- Default scene: the newest save of the owner's current run (`Saves\FNVPlay\`, the
+  profile's `SLocalSavePath`; today `quicksave`), loaded by name.
+- Screenshots are read back from the back buffer at `OnFramePresent`; logs and images go to
+  `captures/<run>/`.
+- `tools/selftest.sh` refuses to run while the game runs. It deploys if needed, starts
+  `modlink play --headless` with a timeout, and kills the process tree on hang.
+
+**Save guard** (owner rule: saves must never be harmed). CASM writes rotating `AUTOSAVE n`
+files into the same folder, so even a script that never saves can change it.
+`tools/selftest.sh` therefore:
+
+1. copies the whole save folder and the game INIs to `captures/save-guard/<time>/`, outside
+   the game, before launch, with a hash list;
+2. after exit, compares every file;
+3. restores any changed or removed file byte for byte from that copy, and moves files that
+   did not exist before into the guard folder (never deletes);
+4. reports what happened.
+
+A run whose guard step fails stops all further runs until the owner looks.
+
+## 9. Milestones and acceptance
+
+Each milestone ends with a self-test run and a short entry in `docs/decisions.md`.
+
+- **M0 Foundation.** Repo, toolchain, submodules, a plugin that loads and logs, staged tree
+  deployed as a modlink `extra`, and a self-test that boots, loads a save, takes a
+  screenshot and quits.
+  *Accept:* clean log; `modlink undeploy` restores the install exactly.
+- **M1 Census, read-only, no visual change.**
+  - Device timing and the chosen hook path.
+  - Shader census in `docs/shader-census.md`: skinned vertex shaders by version,
+    instruction slots, highest temporary/float/integer registers, loop use.
+  - Geometry identity at draw for actor meshes.
+  - Actor/skeleton/bone report for the installed skeleton.
+
+  *Accept:* the numbers fix the register range, the loop/unroll choice and the per-draw
+  ellipsoid cap.
+- **M2 Overlay.** Home, input modes, actor inspector, stats.
+  *Accept:* the owner tries every mode, alt-tab, load and game menus, and input always
+  comes back.
+- **M3 Simulation + debug view + weapon sway.** Verlet particles, 3D ellipsoid view, visible
+  weapon sway.
+  *Accept:*
+  - stable at 30–144 fps and in VATS, with no explosion on load, teleport or ragdoll;
+  - the owner judges the feel.
+- **M4 GPU deformation.** Patcher with native unit tests on synthetic bytecode, per-draw
+  constants; body, armor and shadows follow.
+  *Accept:*
+  - with every ellipsoid off, self-test pictures match a run without the mod;
+  - frame time delta measured and recorded.
+- **M5 Config and editor.** JSON round trip, full ellipsoid editor, the default profile for
+  the installed skeleton.
+- **Later:** normal correction (if visible), collisions (arm/thigh capsules), SIMD step,
+  fancy UI, longer chains (tails), per-NPC overrides, more skeleton profiles.
+
+## 10. Open points
+
+1. **Register budget:** free constant range, instruction slots and the ellipsoid cap per
+   draw come from the M1 census. `vs_2_0` shaders near their slot limit get the loop form
+   or stay unpatched. The agent decides from the measurement.
+2. **Device timing:** whether xNVSE loads us before the game creates its shaders (M1).
+   This decides between a direct vtable patch and a creation hook. The agent decides from
+   the measurement, after the hook audit.
+3. **Windows:** DXVK accepts more than native D3D9 validation. The patcher follows the
+   bytecode specification strictly; the owner checks on Windows when convenient.

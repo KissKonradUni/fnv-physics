@@ -1,0 +1,22 @@
+# build outputs and the staged modlink tree
+/build/
+/stage/
+/captures/
+# never commit game or mod content
+*.esm
+*.esp
+*.bsa
+*.nif
+*.kf
+*.dds
+*.fos
+*.vso
+*.pso
+*.sdp
+*.7z
+*.zip
+*.rar
+# local environment
+*.env
+.cache/
+compile_commands.json

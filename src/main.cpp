@@ -1,0 +1,88 @@
+// fnv_physics: xNVSE plugin entry points and the message dispatcher (DESIGN.md §3).
+#include <windows.h>
+
+#include "src/engine.h"
+#include "src/log.h"
+#include "src/nvse_api.h"
+#include "src/selftest.h"
+
+namespace {
+
+constexpr char kName[] = "fnv_physics";
+constexpr char kVersion[] = "0.0.1";
+constexpr uint32_t kPluginVersion = 1;  // 0.0.1
+
+HMODULE g_module = nullptr;
+bool g_selftest = false;
+
+void OnMessage(NVSEMessagingInterface::Message* message) {
+  switch (message->type) {
+    case NVSEMessagingInterface::kMessage_MainGameLoop:
+      if (g_selftest) phys::selftest::Tick();
+      break;
+    case NVSEMessagingInterface::kMessage_OnFramePresent: {
+      const bool loading = message->data && *static_cast<const int*>(message->data) != 0;
+      phys::g_frame = phys::g_frame + 1;
+      if (g_selftest) phys::selftest::Present(loading);
+      break;
+    }
+    case NVSEMessagingInterface::kMessage_DeferredInit:
+      PHYS_LOG("deferred init: device %p", static_cast<void*>(phys::engine::Device()));
+      break;
+    case NVSEMessagingInterface::kMessage_PostLoadGame:
+      PHYS_LOG("game loaded");
+      break;
+    case NVSEMessagingInterface::kMessage_ExitGame:
+    case NVSEMessagingInterface::kMessage_ExitGame_Console:
+      PHYS_LOG("exit");
+      break;
+    default: break;
+  }
+}
+
+}  // namespace
+
+extern "C" {
+
+__declspec(dllexport) bool NVSEPlugin_Query(const NVSEInterface* nvse, PluginInfo* info) {
+  info->infoVersion = PluginInfo::kInfoVersion;
+  info->name = kName;
+  info->version = kPluginVersion;
+  if (nvse->isEditor) return false;
+  phys::LogInit(g_module);
+  PHYS_LOG("query: %s %s, xNVSE %08x, runtime %08x", kName, kVersion, nvse->nvseVersion,
+           nvse->runtimeVersion);
+  if (nvse->runtimeVersion != kRuntimeVersion_1_4_0_525) {
+    PHYS_LOG("unsupported runtime version; not loading");
+    return false;
+  }
+  return true;
+}
+
+__declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
+  const auto* console =
+      static_cast<const NVSEConsoleInterface*>(nvse->QueryInterface(kInterface_Console));
+  const auto* messaging =
+      static_cast<const NVSEMessagingInterface*>(nvse->QueryInterface(kInterface_Messaging));
+  if (!console || !messaging) {
+    PHYS_LOG("missing xNVSE interfaces (console %p, messaging %p)",
+             static_cast<const void*>(console), static_cast<const void*>(messaging));
+    return false;
+  }
+  // M1 question: does the game's D3D9 device exist yet when we load?
+  PHYS_LOG("load: device %p", static_cast<void*>(phys::engine::Device()));
+  messaging->RegisterListener(nvse->GetPluginHandle(), "NVSE", OnMessage);
+  g_selftest = phys::selftest::Start(console);
+  PHYS_LOG("loaded%s", g_selftest ? " (self-test)" : "");
+  return true;
+}
+
+}  // extern "C"
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) {
+    g_module = instance;
+    DisableThreadLibraryCalls(instance);
+  }
+  return TRUE;
+}

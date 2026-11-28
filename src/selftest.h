@@ -1,0 +1,26 @@
+// Development self-test: runs a script inside the game, off unless $FNV_PHYSICS_SELFTEST
+// names one. Results go to $FNV_PHYSICS_OUT: `result` ("ok" or "fail: ..."), shots/<name>.bmp,
+// and the plugin log. The script never saves; tools/selftest.sh guards the save folder.
+//
+// Script lines (blank lines and lines starting with '#' are skipped):
+//   waitmenu            the main menu has been up for a moment (the console works from then)
+//   dismiss             close message boxes (JIP CloseActiveMenu) until 3 s pass without one
+//   load <save>         load a save of the current save path by name (console `load`)
+//   waitload [frames]   no loading screen and no main menu for that many frames (default 60)
+//   wait <ms>           wall-clock wait
+//   con <line>          a console line (no ';': it starts a comment in console scripts)
+//   shot <name>         screenshot of the next presented frame
+//   quit                leave the game (console `qqq`)
+// Every command has a deadline; a failure writes the result and quits.
+#pragma once
+
+struct NVSEConsoleInterface;
+
+namespace phys::selftest {
+
+// Reads the script named by the environment; false (and inert) when none is set.
+bool Start(const NVSEConsoleInterface* console);
+void Tick();                   // kMessage_MainGameLoop
+void Present(bool loading);    // kMessage_OnFramePresent
+
+}  // namespace phys::selftest

@@ -1,0 +1,11 @@
+# M0: the plugin loads, the game reaches the main menu, loads the newest save of the
+# current run (quicksave), shows the world, and quits. Never saves.
+waitmenu
+dismiss
+shot mainmenu
+load quicksave
+waitload
+dismiss
+wait 3000
+shot loaded
+quit
