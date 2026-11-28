@@ -421,3 +421,20 @@ docs/shader-census.md has the numbers.
 - The owner played with the finished mod: it works well, with no issues, no crashes and no
   odd physics. This closes the owner's part of the M2, M3 and M5 acceptance (input modes,
   feel, tuning). Windows (open point 1) is still unchecked.
+
+## 2026-11-29 — M6 plan: polish and release
+
+- The owner chose all five follow-ups: census housekeeping, hotkey rebind, creature profiles,
+  a new UI and release packaging (DESIGN.md §9 M6, in that order).
+- **Fonts as release files, not submodules:** Inter 4.1 (OFL 1.1) and the Lucide 1.83.0 icon
+  font (ISC, with Feather's MIT for part of the icons). Neither project's repository holds the
+  built TTFs (Inter builds through Python fontmake, Lucide through Node), so the release files
+  live in `external/fonts/` with their licences and the archives' SHA-256. Static Inter
+  weights, because ImGui's stb_truetype draws only a variable font's default instance.
+  Rejected: drawing our own icons (owner: use an existing icon set), loading fonts from files
+  next to the DLL (the DLL and its config are the whole runtime).
+- **Hotkey:** keyboard only, one key with an optional modifier (owner).
+- **No creature profiles ship** (owner: none come to mind); the menu makes them.
+- **Release:** Nexus Mods and GitHub, author "Konrád with Claude"; the owner creates the
+  remote. The archive holds the DLL only: the defaults live in code and the owner's own
+  config is a file on top, so an update never overwrites a user's tuning.

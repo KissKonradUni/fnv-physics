@@ -1,7 +1,8 @@
 # Design
 
-Status (2026-11-28): M0 to M5 implemented, plus normal correction. Decisions and the reasons
-for every change since the draft are in `docs/decisions.md`; open points are at the end.
+Status (2026-11-29): M0 to M5 implemented, plus normal correction, and accepted by the owner
+in play. M6 (polish and release) is planned. Decisions and the reasons for every change since
+the draft are in `docs/decisions.md`; open points are at the end.
 
 ## 1. What the mod does
 
@@ -16,8 +17,9 @@ for every change since the draft are in `docs/decisions.md`; open points are at 
 - **In-game menu** (Home): edit everything live, inspect actors and meshes, see the
   ellipsoids in the world, choose how the menu takes input from the game.
 - **Profiles per skeleton:** groups are matched by the skeleton an actor uses, with an
-  optional sex filter per group. The first profile is made for the installed skeleton
-  (Robert's NVCS-based `characters\_male\skeleton.nif`).
+  optional sex filter per group. The built-in profile is made for the installed skeleton
+  (Robert's NVCS-based `characters\_male\skeleton.nif`); profiles for other skeletons
+  (creatures) are made in the menu from a selected actor. None ship by default.
 
 ## 2. Dependencies
 
@@ -27,6 +29,8 @@ for every change since the draft are in `docs/decisions.md`; open points are at 
 | NVCS-compatible skeleton (installed: Robert's) | required data | the bones ellipsoids attach to (`Bip01 Spine2`, `Bip01 Pelvis`, `breast.L/R`, `Bip01 L/R Buttock`, `Weapon`, ...). Missing bones are shown in the menu, and the group is inactive for that actor |
 | Dear ImGui | library, pinned submodule (MIT) | the menu: core + our input glue + the stock DX9 backend |
 | reflect-cpp (with its bundled yyjson) | library, pinned submodule (MIT) | config as JSON, (de)serialised from plain structs; the same structs drive the editor widgets |
+| Inter 4.1 (Regular, SemiBold) | font, release files in `external/fonts/` (SIL OFL 1.1) | the menu's text, built into the DLL as resources |
+| Lucide 1.83.0 icon font | font, release file in `external/fonts/` (ISC; icons from Feather MIT) | the menu's icons, merged into the text font, built into the DLL |
 | the owner's renderer project | own code, GPLv3 | its DirectInput filter (`plugin/renderer/input_filter.*`), which the owner found to work well, may be reused with its origin noted |
 | JIP LN NVSE | not required for now | nothing it offers is callable cheaply from C++ for the per-frame work. Its headers are a layout reference, re-verified against the decomp. Revisit if a script-facing feature (e.g. per-NPC overrides from scripts) wants its functions |
 | Fallout Shader Loader (LGPL-2.1) | optional neighbour, not copied | it takes over the engine's `BSShader::CreateVertexShader` (`0xBE0FE0`, a jump at its entry): loose file or package bytecode, then a plain `device->CreateVertexShader`. We patch at that device call, downstream of it, so loose replacements are patched too. We must never hook `0xBE0FE0` ourselves. Its NVSE message `SL_ShaderRefresh` (sent when shaders are reloaded) tells us to drop our table of patched shaders. It loads packages on demand, so shaders are also created after startup |
@@ -180,8 +184,12 @@ overlay.
   actors within a distance (default 4096
   units), closest first, capped (default 16).
 - **Matching:** the actor base form's skeleton path selects a profile; NPC base forms hold an
-  empty path (M1), which means the default `characters\_male\skeleton.nif`. A group is active
-  when its bones exist in that skeleton and its sex filter (if any) matches.
+  empty path (M1), which means the default `characters\_male\skeleton.nif`. An actor whose
+  skeleton has no profile is not tracked (vanilla). A group is active when its bones exist in
+  that skeleton and its sex filter (if any) matches. Each tracked actor keeps the index of its
+  profile; region states refer to (profile, group, region).
+- **Weapon sway** is part of every profile, but runs only where the skeleton has a `Weapon`
+  bone and the actor holsters a weapon; profiles made in the menu start with it off.
 - **Safety:** engine objects kept across frames (bones, geometries) hold a reference
   (NiRefObject count), released on the main thread. Actors are only dereferenced when they
   come from this frame's process list. Records are invalidated by xNVSE load/equip events
@@ -190,11 +198,37 @@ overlay.
 
 ## 7. Menu and input
 
-**ImGui first, fancy later.** Start with ImGui and a custom theme. The plan for "fancy" is
-ImGui with its own drawing (fonts, icons, gradients, animated transitions through draw
-lists), which covers most needs. If that is not enough, the fallback is **RmlUi**
+**ImGui, themed (M6).** ImGui with our own fonts, icons and drawing (gradients, animated
+transitions through draw lists). If that is ever not enough, the fallback is **RmlUi**
 (HTML/CSS-like, MIT) with a D3D9 render interface of our own. Browser engines (Ultralight,
 CEF) are rejected: heavy, and they run helper processes.
+
+- **Fonts:** Inter Regular for text, Inter SemiBold for headings, Lucide merged into both for
+  icons. The TTFs are `RCDATA` resources of the DLL (the DLL and its config stay the whole
+  runtime) and handed to ImGui without copying; ImGui 1.92+ rasterizes only the glyphs drawn,
+  so the full icon font costs no atlas space. A resource that fails to load falls back to the
+  system fonts used before M6, with text labels in place of icons.
+- **Icons** are named constants (codepoints from Lucide's `codepoints.json` for the pinned
+  version) in one header; every icon-only button has a tooltip.
+- **Layout:**
+  - Header: title, input mode (Menu / Walk / Watch as one segmented control), Save / Revert
+    with an "unsaved" dot, close.
+  - Sidebar pages: **Body** (soft-body profile editor), **Weapons** (holster sway),
+    **Actors**, **Debug** (debug view, kick, freeze, live per-actor numbers, timings),
+    **Settings** (hotkey, UI scale, default input mode, actor cap, distance, time scale,
+    global enable, reset to defaults).
+  - Body page: the profile picker on top ("Human (built-in skeleton)", creature profiles,
+    "New profile from selected actor"); then a tree of groups and ellipsoids on the left
+    and the inspector for the selection on the right.
+- **Simple and Advanced** in the inspector, Simple by default, switched per ellipsoid (the
+  choice is UI state, not saved). Simple shows:
+  - Size (scales all radii together), Amount (strength), Inflate;
+  - Firmness (frequency), Bounce (damping ratio: bounce 0 is critical damping, 1 is
+    damping 0.05; an overdamped value shows as 0), Movement limit (scales the limit box);
+  - presets for the dynamics: Firm, Natural, Soft, Jiggly (frequency and damping only;
+    starting values Natural = the built-in breast tuning, the rest for the owner to tune).
+
+  Advanced shows every field, as before M6. Both edit the same profile values.
 
 **Input capture modes**, switchable with buttons in the menu header (default remembered):
 
@@ -220,12 +254,18 @@ There is no world pause.
   - Watch mode filters nothing.
 - **Cursor:** ImGui's own, positioned from the game window's cursor, because the game hides
   the system one.
-- **Closing:** Home toggles. The menu closes and the filter turns off on focus loss, load,
-  game menus (Pip-Boy, pause menu) and exit.
+- **Hotkey:** one keyboard key with an optional modifier (Ctrl, Shift or Alt), Home by
+  default, saved as text (`"Home"`, `"Ctrl+F10"`). Rebinding in Settings waits for the next
+  key press; Esc cancels; keys the game's own menus need (Esc, Tab, `~`) and lone modifiers
+  are refused. With a modifier, the key alone does nothing.
+- **Closing:** the hotkey toggles. The menu closes and the filter turns off on focus loss,
+  load, game menus (Pip-Boy, pause menu) and exit.
 
 **Contents:**
 
 - **Profiles:** skeleton → groups → ellipsoids. The editor has:
+  - a profile picker, and "New profile from selected actor": an empty profile for that
+    actor's skeleton (refused when one exists), weapon sway off;
   - a bone picker filled from the actor's actual skeleton, and "seed from bone" to place an
     ellipsoid at a bone's rest position;
   - position, rotation, radii, strength, falloff exponent, stiffness, damping, gravity,
@@ -236,7 +276,8 @@ There is no world pause.
   - ellipsoid wireframes and particles in 3D for the selected actor;
   - a "kick" impulse and a freeze;
   - timings (simulation µs, patched draws, constant uploads) and shader patch counts.
-- **Settings:** hotkey, default input mode, actor cap, distance, step rate, global enables.
+- **Settings:** hotkey, UI scale, default input mode, actor cap, distance, time scale, global
+  enable.
 - Save / revert / reset to defaults, with an unsaved-changes marker.
 
 ## 8. Config and self-test
@@ -275,6 +316,9 @@ Proposed shape (placeholder numbers until M3/M5 tuning):
 - `position` is bone-local, in game units; `rotation` is in degrees.
 - `follow` names another ellipsoid of the group.
 - `sex` is optional: matching is by skeleton first.
+- As built (M5, `src/config.h`), the file is `version`, `simulation`, `menu` and `profiles`.
+  M6 adds `menu.hotkey` (text, see §7). The built-in human profile stays in code: a file
+  without a profile for that skeleton gets it, and the owner's tuning is a file on top.
 
 Slider ranges sit next to the struct fields, so the schema and the editor cannot drift apart.
 
@@ -336,9 +380,26 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
   bone picker, seed from bone, copy to the other side), signed inflate/deflate per ellipsoid
   (radial from its centre, static, the simulation adds on top), shape-only ellipsoids, the
   default profile for the installed skeleton (owner's tuning).
-- **Later:** normal correction (if visible), collisions (arm/thigh capsules; perhaps not
-  needed, owner 2026-11-28), SIMD step,
-  fancy UI, longer chains (tails), per-NPC overrides, more skeleton profiles.
+- **M6 Polish and release** (owner, 2026-11-29), in this order, a commit after each:
+  1. Census housekeeping: the M1 census reports the loop layout (count at c128, a block per
+     ellipsoid) instead of the old per-ellipsoid slots. *Accept:* census self-test clean.
+  2. Hotkey with optional modifier, rebound in the menu. *Accept:* config round trip test
+     with hotkeys; self-test opens the menu with a rebound key; the owner tries it.
+  3. Creature profiles: per-actor profile lookup and the "new profile" button.
+     *Accept:* unit test of the lookup; self-test with a creature profile in the config
+     shows a creature tracked and the human actors unchanged; no creature profile, no
+     creature tracked.
+  4. New UI (§7). *Accept:* self-test screenshots of every page at 1080p and the owner's
+     resolution; the font fallback path tested by withholding the resources; the owner
+     judges looks and ease of use.
+  5. Release packaging: `make dist` builds the archive (`Data/NVSE/Plugins/fnv_physics.dll`
+     only, no PDB, no JSON), a user README (requirements, the skeleton it is tuned for,
+     controls, uninstall, source link), `THIRD-PARTY.md` with every licence, a changelog.
+     Author: "Konrád with Claude". Nexus Mods and GitHub; the owner creates the remote.
+     *Accept:* the archive installs through modlink as a plain mod and passes the self-tests.
+- **Later:** collisions (arm/thigh capsules; perhaps not needed, owner 2026-11-28), SIMD
+  step, longer chains (tails), per-NPC overrides. (Normal correction was done after M5; the
+  fancy UI and creature profiles moved into M6.)
 
 ## 10. Open points
 
