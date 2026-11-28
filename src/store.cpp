@@ -1,8 +1,10 @@
 #include "src/store.h"
 
 #include <cstring>
+#include <optional>
 
 #include "src/config.h"
+#include "src/hotkey.h"
 #include "src/log.h"
 #include "src/overlay.h"
 #include "src/paths.h"
@@ -26,6 +28,7 @@ config::File Gather() {
   file.simulation = world::ActiveSettings();
   file.menu.scale = ui::UserScale();
   file.menu.inputMode = overlay::ReopenMode() == overlay::InputMode::kMenu ? "menu" : "walk";
+  file.menu.hotkey = hotkey::Format(overlay::Hotkey());
   file.profiles.push_back(world::ActiveProfile());
   return file;
 }
@@ -42,6 +45,9 @@ void Apply(const config::File& file) {
   ui::SetUserScale(file.menu.scale);
   overlay::SetReopenMode(file.menu.inputMode == "menu" ? overlay::InputMode::kMenu
                                                        : overlay::InputMode::kWalk);
+  const std::optional<hotkey::Hotkey> key = hotkey::Parse(file.menu.hotkey);
+  if (!key) PHYS_LOG("store: hotkey \"%s\" is not a key that can be bound; Home instead", file.menu.hotkey.c_str());
+  overlay::SetHotkey(key.value_or(hotkey::Default()));
   // the profile for the installed skeleton; others are kept in the file for later
   for (const world::Profile& profile : file.profiles)
     if (SameSkeleton(profile.skeleton, world::kDefaultSkeleton)) {

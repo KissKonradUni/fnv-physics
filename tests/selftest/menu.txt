@@ -20,6 +20,21 @@ expectmode walk
 menu off
 wait 300
 shot menu_closed
+# M6: a rebound hotkey with a modifier; the key alone does nothing
+hotkey Ctrl+F10
+presskey F10
+wait 200
+expectopen no
+presskey Ctrl+F10
+wait 200
+expectopen yes
+presskey Home
+wait 200
+expectopen yes
+presskey Ctrl+F10
+wait 200
+expectopen no
+hotkey Home
 # M5: the config round trip (in the capture folder, never the owner's file)
 config
 quit

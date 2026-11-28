@@ -27,6 +27,6 @@ set(REFLECTCPP_USE_VCPKG OFF CACHE BOOL "" FORCE)
 add_subdirectory(${ROOT}/external/reflect-cpp ${CMAKE_BINARY_DIR}/reflect-cpp EXCLUDE_FROM_ALL)
 target_compile_options(reflectcpp PRIVATE -w)
 add_executable(config_test config_test.cpp ${ROOT}/src/config.cpp ${ROOT}/src/profile_defaults.cpp
-               ${ROOT}/src/profile_edit.cpp)
+               ${ROOT}/src/profile_edit.cpp ${ROOT}/src/hotkey.cpp)
 target_include_directories(config_test PRIVATE ${ROOT})
 target_link_libraries(config_test PRIVATE reflectcpp)

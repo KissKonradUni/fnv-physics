@@ -15,7 +15,8 @@ inline constexpr char kFileName[] = "fnv_physics.json";
 
 struct Menu {
   float scale = 1;                  // UI scale slider
-  std::string inputMode = "walk";   // what Home opens in: "menu" or "walk"
+  std::string inputMode = "walk";   // what the hotkey opens in: "menu" or "walk"
+  std::string hotkey = "Home";      // src/hotkey.h text form; an unknown key falls back to Home
 };
 
 struct File {

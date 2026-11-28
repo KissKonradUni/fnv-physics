@@ -16,11 +16,14 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 #include "src/d3d9_hooks.h"
 #include "src/engine.h"
+#include "src/hotkey.h"
 #include "src/input_filter.h"
 #include "src/log.h"
 #include "src/ui.h"
@@ -31,7 +34,6 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg
 namespace phys::overlay {
 namespace {
 
-constexpr UINT kToggleKey = VK_HOME;    // owner choice
 constexpr SHORT kKeyDownNow = SHORT(0x8000);  // GetAsyncKeyState: key is down
 // UI sizes are designed for this display height (owner: 17 px at 1080 lines scaled to 1440
 // lines was a bit big); the user's scale slider multiplies the result.
@@ -54,6 +56,15 @@ SIZE g_backBuffer{};
 LARGE_INTEGER g_frequency{}, g_lastFrame{};
 float g_frameMs = 0;
 BYTE g_vkState[256] = {};  // virtual-key state built from DirectInput, for ToAscii
+
+// The hotkey (config `menu.hotkey`) and its rebinding (DESIGN.md §7).
+hotkey::Hotkey g_hotkey = hotkey::Default();
+bool g_capturing = false;
+bool g_captureFresh = false;    // the capture's first poll: record which keys are already down
+bool g_suppressToggle = false;  // the key just bound is still down: no toggle until released
+std::string g_captureMessage;
+// Self-test: a key state that replaces the real one for one poll (selftest `presskey`).
+std::optional<hotkey::Hotkey> g_injected;
 
 bool GameForeground() {
   DWORD process = 0;
@@ -273,16 +284,87 @@ void Render(IDirect3DDevice9* device) {
   }
 }
 
+bool KeyDown(int key) { return (GetAsyncKeyState(key) & kKeyDownNow) != 0; }
+
+// The hotkey is down: its key, and its modifier when it has one. A modifier the hotkey does
+// not name is not checked, so a plain hotkey also works while Shift is held.
+bool HotkeyDown() {
+  if (g_injected) {
+    const hotkey::Hotkey pressed = *g_injected;
+    g_injected.reset();
+    return pressed.key == g_hotkey.key &&
+           (g_hotkey.modifier == hotkey::Modifier::kNone || pressed.modifier == g_hotkey.modifier);
+  }
+  if (!KeyDown(g_hotkey.key)) return false;
+  const uint8_t modifier = hotkey::ModifierKey(g_hotkey.modifier);
+  return !modifier || KeyDown(modifier);
+}
+
+hotkey::Modifier HeldModifier() {
+  for (hotkey::Modifier modifier :
+       {hotkey::Modifier::kCtrl, hotkey::Modifier::kShift, hotkey::Modifier::kAlt})
+    if (KeyDown(hotkey::ModifierKey(modifier))) return modifier;
+  return hotkey::Modifier::kNone;
+}
+
+// Rebinding: the first named key pressed after the capture starts (keys already down then
+// count only once released). Esc cancels; refused keys say why and keep waiting.
+void PollCapture() {
+  static bool downBefore[256] = {};
+  int count = 0;
+  const hotkey::NamedKey* keys = hotkey::NamedKeys(count);
+  if (g_captureFresh) {
+    for (int i = 0; i < count; ++i) downBefore[keys[i].key] = KeyDown(keys[i].key);
+    g_captureFresh = false;
+    return;
+  }
+  for (int i = 0; i < count; ++i) {
+    const uint8_t key = keys[i].key;
+    const bool down = KeyDown(key);
+    const bool pressed = down && !downBefore[key];
+    downBefore[key] = down;
+    if (!pressed) continue;
+    const hotkey::Verdict verdict = hotkey::Check(key);
+    if (verdict == hotkey::Verdict::kModifier) continue;  // wait for the key that goes with it
+    if (key == VK_ESCAPE) {
+      g_capturing = false;
+      g_captureMessage.clear();
+      PHYS_LOG("overlay: hotkey rebinding cancelled");
+      return;
+    }
+    if (verdict != hotkey::Verdict::kAllowed) {
+      g_captureMessage = std::string(keys[i].name) + ": " + hotkey::Describe(verdict);
+      continue;
+    }
+    g_hotkey = {key, HeldModifier()};
+    g_capturing = false;
+    g_suppressToggle = true;
+    g_captureMessage.clear();
+    PHYS_LOG("overlay: hotkey is now %s", hotkey::Format(g_hotkey).c_str());
+    return;
+  }
+}
+
 void PollToggle() {
   static bool wasDown = false;
-  const bool down = (GetAsyncKeyState(kToggleKey) & kKeyDownNow) != 0;
+  if (g_capturing) {
+    PollCapture();
+    wasDown = true;
+    return;
+  }
+  const bool down = HotkeyDown();
+  if (g_suppressToggle) {
+    g_suppressToggle = down;
+    wasDown = down;
+    return;
+  }
   if (down && !wasDown && GameForeground() && !engine::GameMenuOpen()) {
     g_open = !g_open;
-    // Watch takes no input, so its only way out is Home: reopening restores the last
+    // Watch takes no input, so its only way out is the hotkey: reopening restores the last
     // interactive mode instead of locking the menu again (owner, 2026-11-28).
     if (g_open && g_mode == InputMode::kWatch) g_mode = g_lastInteractive;
     if (!g_open) ui::Forget();
-    PHYS_LOG("overlay: %s (Home)", g_open ? "opened" : "closed");
+    PHYS_LOG("overlay: %s (%s)", g_open ? "opened" : "closed", hotkey::Format(g_hotkey).c_str());
   }
   wasDown = down;
 }
@@ -320,7 +402,10 @@ void OnPresent(bool loadingScreen) {
   }
   g_visible = g_open && GameForeground() && !loadingScreen &&
               !engine::MenuVisible(engine::kMenuLoading) && !engine::MenuVisible(engine::kMenuStart);
-  input_filter::SetMode(g_filter && g_visible ? FilterMode(g_mode) : input_filter::Mode::kOff);
+  if (g_capturing && !g_visible) g_capturing = false;  // closed while waiting: give up
+  // while rebinding, the keyboard goes to nobody, so the key pressed does nothing in the game
+  const input_filter::Mode filter = g_capturing ? input_filter::Mode::kAll : FilterMode(g_mode);
+  input_filter::SetMode(g_filter && g_visible ? filter : input_filter::Mode::kOff);
   if (!g_visible || g_state == State::kFailed) return;
 
   IDirect3DDevice9* device = d3d9hook::Device() ? d3d9hook::Device() : engine::Device();
@@ -358,6 +443,19 @@ void ToggleForTest() {
 }
 
 InputMode Mode() { return g_mode; }
+
+const hotkey::Hotkey& Hotkey() { return g_hotkey; }
+void SetHotkey(const hotkey::Hotkey& key) { g_hotkey = key; }
+void StartHotkeyCapture() {
+  g_capturing = true;
+  g_captureFresh = true;
+  g_captureMessage.clear();
+  PHYS_LOG("overlay: waiting for a new hotkey");
+}
+void CancelHotkeyCapture() { g_capturing = false; }
+bool CapturingHotkey() { return g_capturing; }
+const std::string& HotkeyCaptureMessage() { return g_captureMessage; }
+void PressForTest(const hotkey::Hotkey& pressed) { g_injected = pressed; }
 
 InputMode ReopenMode() { return g_lastInteractive; }
 

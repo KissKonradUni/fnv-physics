@@ -438,3 +438,20 @@ docs/shader-census.md has the numbers.
 - **Release:** Nexus Mods and GitHub, author "Konrád with Claude"; the owner creates the
   remote. The archive holds the DLL only: the defaults live in code and the owner's own
   config is a file on top, so an update never overwrites a user's tuning.
+
+## 2026-11-29 — Hotkey
+
+- **Virtual keys, polled:** the toggle still polls `GetAsyncKeyState` (the only input that
+  reaches us in this setup, M2), now for the configured key and its modifier (generic
+  `VK_CONTROL`/`VK_SHIFT`/`VK_MENU`, either side). The names and the allowed set live in a
+  platform-independent `src/hotkey.*` with native tests.
+- **Bindable keys:** letters, digits, F1–F12, navigation keys, numpad, Pause, Scroll Lock,
+  Backspace, Enter, Space. Punctuation is left out (its key depends on the layout); Esc, Tab
+  and `~` are refused (the game's menus and console). Rejected: modifiers as the key itself,
+  more than one modifier (owner: one optional modifier).
+- **Rebinding** turns the keyboard filter on while it waits, so the key pressed does nothing
+  in the game, and suppresses the toggle until the new key is released (otherwise binding
+  the key would close the menu at once). An unknown key in the file falls back to Home and
+  logs once.
+- **Self-test:** `hotkey`, `presskey` (an injected key state for one poll, so the toggle's
+  modifier logic runs as in play) and `expectopen`. Real key presses are the owner's to try.

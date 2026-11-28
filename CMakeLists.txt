@@ -44,6 +44,7 @@ add_library(fnv_physics SHARED
   src/config.cpp
   src/d3d9_hooks.cpp
   src/deform.cpp
+  src/hotkey.cpp
   src/d3d9_slots_check.c
   src/iat.cpp
   src/input_filter.cpp

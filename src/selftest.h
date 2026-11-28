@@ -15,7 +15,10 @@
 //                       then write draws.tsv
 //   actors              write actors.txt: player and high-process actors, bones, skins
 //   menu <mode>         open the menu in mode menu|walk|watch, or close it with `off`;
-//                       `toggle` does what Home does
+//                       `toggle` does what the hotkey does
+//   hotkey <key>        set the menu hotkey ("Ctrl+F10"; src/hotkey.h names)
+//   presskey <key>      the hotkey poll sees this key (and modifier) down for one frame
+//   expectopen yes|no   fail unless the menu is open (closed)
 //   expectmode <mode>   fail unless the menu is open in that mode
 //   debugview on|off    the menu's in-world debug view
 //   kick <speed>        push every simulated region up by speed units/s

@@ -10,12 +10,14 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "src/census.h"
 #include "src/deform.h"
 #include "src/engine.h"
+#include "src/hotkey.h"
 #include "src/iat.h"
 #include "src/log.h"
 #include "src/nvse_api.h"
@@ -168,6 +170,22 @@ void StartCommand(const std::string& line) {
     const int mode = int(overlay::Mode());
     if (!overlay::IsOpen()) return Fail("the menu is closed");
     if (arg != kModes[mode]) return Fail(std::string("the menu is in ") + kModes[mode]);
+    Done();
+  } else if (verb == "hotkey") {
+    const std::optional<hotkey::Hotkey> key = hotkey::Parse(arg);
+    if (!key) return Fail("hotkey: not a key that can be bound: " + arg);
+    overlay::SetHotkey(*key);
+    Done();
+  } else if (verb == "presskey") {
+    // what the toggle sees: the named key with its modifier, ignoring the allowed-key rules
+    const std::optional<hotkey::Hotkey> key = hotkey::Parse(arg);
+    if (!key) return Fail("presskey: not a key that can be bound: " + arg);
+    overlay::PressForTest(*key);
+    Done();
+  } else if (verb == "expectopen") {
+    if (arg != "yes" && arg != "no") return Fail("expectopen needs yes or no");
+    if (overlay::IsOpen() != (arg == "yes"))
+      return Fail(std::string("the menu is ") + (overlay::IsOpen() ? "open" : "closed"));
     Done();
   } else if (verb == "debugview") {
     ui::SetDebugView(arg == "on");

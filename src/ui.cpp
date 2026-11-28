@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
 
 #include "src/actors.h"
 #include "src/deform.h"
+#include "src/hotkey.h"
 #include "src/scene.h"
 #include "src/store.h"
 #include "src/world.h"
@@ -122,13 +124,15 @@ void Header(overlay::InputMode& mode) {
     mode = overlay::InputMode::kWalk;
   ImGui::SameLine();
   if (ModeButton("Watch", mode == overlay::InputMode::kWatch,
-                 "The menu stays on screen but takes no input. Home closes it; opening it "
-                 "again returns to the last interactive mode."))
+                 "The menu stays on screen but takes no input. The menu key closes it; "
+                 "opening it again returns to the last interactive mode."))
     mode = overlay::InputMode::kWatch;
   ImGui::SameLine();
+  const std::string key = hotkey::Format(overlay::Hotkey());
   ImGui::TextColored(kTextDim, mode == overlay::InputMode::kWatch
-                                    ? "   Home closes; reopening makes it interactive"
-                                    : "   Home closes");
+                                   ? "   %s closes; reopening makes it interactive"
+                                   : "   %s closes",
+                     key.c_str());
   ConfigBar();
   ImGui::Separator();
 }
@@ -269,6 +273,27 @@ void ActorsTab() {
     if (actor.refId == g_selected) ActorDetails(actor);
 }
 
+// The menu's hotkey and its rebinding (DESIGN.md §7).
+void HotkeyRow() {
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Menu key");
+  ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
+  if (overlay::CapturingHotkey()) {
+    ImGui::TextColored(kAccent, "Press a key (with Ctrl, Shift or Alt if you like); Esc cancels");
+    const std::string& refused = overlay::HotkeyCaptureMessage();
+    if (!refused.empty()) ImGui::TextColored(kBad, "%s", refused.c_str());
+    return;
+  }
+  const std::string current = hotkey::Format(overlay::Hotkey());
+  ImGui::Text("%s", current.c_str());
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Change")) overlay::StartHotkeyCapture();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(overlay::Hotkey() == hotkey::Default());
+  if (ImGui::SmallButton("Default##hotkey")) overlay::SetHotkey(hotkey::Default());
+  ImGui::EndDisabled();
+}
+
 void StatusTab(const Status& status) {
   auto line = [](const char* what, bool ok, const char* good, const char* bad) {
     ImGui::TextColored(kTextDim, "%s", what);
@@ -289,6 +314,7 @@ void StatusTab(const Status& status) {
   if (ImGui::IsItemDeactivatedAfterEdit()) g_userScale = g_pendingScale;
   ImGui::SameLine();
   if (ImGui::SmallButton("Reset")) g_pendingScale = g_userScale = 1.0f;
+  HotkeyRow();
   ImGui::SeparatorText("Deformation");
   deform::Settings& settings = deform::ActiveSettings();
   ImGui::Checkbox("Deform meshes", &settings.upload);

@@ -257,7 +257,8 @@ There is no world pause.
 - **Hotkey:** one keyboard key with an optional modifier (Ctrl, Shift or Alt), Home by
   default, saved as text (`"Home"`, `"Ctrl+F10"`). Rebinding in Settings waits for the next
   key press; Esc cancels; keys the game's own menus need (Esc, Tab, `~`) and lone modifiers
-  are refused. With a modifier, the key alone does nothing.
+  are refused. With a modifier, the key alone does nothing; a plain hotkey also works with a
+  modifier held. While waiting for the key, the keyboard reaches nobody (filter on).
 - **Closing:** the hotkey toggles. The menu closes and the filter turns off on focus loss,
   load, game menus (Pip-Boy, pause menu) and exit.
 

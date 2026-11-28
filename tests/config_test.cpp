@@ -1,6 +1,7 @@
 // Native tests of src/config: the built-in profile survives a JSON round trip, missing fields
 // keep their defaults, enums and vectors have their file form, broken text is rejected.
 #include "src/config.h"
+#include "src/hotkey.h"
 #include "src/profile_edit.h"
 
 #include <algorithm>
@@ -88,6 +89,37 @@ int main() {
   }
   left.parentAxes = false;
   CHECK(world::Mirrored(left, 2).shape.centre.z == 3, "own axes: copied as is");
+
+  // hotkeys: text form, modifiers, refused keys
+  {
+    using hotkey::Modifier;
+    CHECK(config::File{}.menu.hotkey == "Home" && hotkey::Parse("Home") == hotkey::Default(), "default");
+    const auto ctrlF10 = hotkey::Parse("ctrl+f10");
+    CHECK(ctrlF10 && ctrlF10->key == 0x79 && ctrlF10->modifier == Modifier::kCtrl, "Ctrl+F10");
+    CHECK(ctrlF10 && hotkey::Format(*ctrlF10) == "Ctrl+F10", "formatted back");
+    for (const char* text : {"Home", "Alt+K", "Shift+Numpad5", "F1", "Ctrl+0", "PageDown", "Pause"}) {
+      const auto parsed = hotkey::Parse(text);
+      CHECK(parsed && hotkey::Format(*parsed) == text, "round trip of %s", text);
+    }
+    for (const char* text : {"", "Esc", "Tab", "~", "Ctrl+Tab", "Shift", "Ctrl+", "Meta+K", "F13",
+                             "Hyper", "Ctrl+Alt+K", "CapsLock"})
+      CHECK(!hotkey::Parse(text), "%s is refused", text);
+    CHECK(hotkey::Check(0x1B) == hotkey::Verdict::kReserved && hotkey::Check(0xA2) == hotkey::Verdict::kModifier &&
+              hotkey::Check(0xBA) == hotkey::Verdict::kUnnamed && hotkey::Check(0x24) == hotkey::Verdict::kAllowed,
+          "verdicts");
+    int count = 0;
+    const hotkey::NamedKey* keys = hotkey::NamedKeys(count);
+    for (int i = 0; i < count; ++i)
+      if (hotkey::Check(keys[i].key) == hotkey::Verdict::kAllowed) {
+        const auto parsed = hotkey::Parse(keys[i].name);
+        CHECK(parsed && parsed->key == keys[i].key, "every allowed name parses (%s)", keys[i].name);
+      }
+    config::File withKey;
+    withKey.menu.hotkey = "Alt+F5";
+    config::File keyBack;
+    CHECK(config::Read(config::Write(withKey), keyBack, error) && keyBack.menu.hotkey == "Alt+F5",
+          "hotkey in the file");
+  }
 
   if (g_failures) {
     std::printf("%d failures\n", g_failures);
