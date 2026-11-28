@@ -1,0 +1,24 @@
+# M3: the simulation runs on the loaded actors with finite offsets inside their limits, a kick
+# moves the regions, the engine carries our holstered-weapon rotation into the pose, and the
+# debug view draws. The feel is the owner's to judge in play.
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+wait 2000
+physics
+kick 250
+wait 120
+physics
+weaponswing 20
+wait 300
+checkweapon
+weaponswing off
+wait 500
+menu walk
+debugview on
+wait 500
+shot debug
+quit

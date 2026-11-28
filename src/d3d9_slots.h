@@ -10,6 +10,7 @@ inline constexpr int kCreateDeviceEx = 20;
 // IDirect3DDevice9
 inline constexpr int kReset = 16;
 inline constexpr int kPresent = 17;
+inline constexpr int kBeginScene = 41;
 inline constexpr int kDrawPrimitive = 81;
 inline constexpr int kDrawIndexedPrimitive = 82;
 inline constexpr int kCreateVertexShader = 91;

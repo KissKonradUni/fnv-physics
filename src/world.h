@@ -1,0 +1,128 @@
+// The simulation of the loaded actors (DESIGN.md §3, §4, §6): which actors, which regions,
+// the particles, and holstered-weapon sway. Runs on the main thread at xNVSE's main-loop
+// message, before the game's update: bone world transforms are the previous frame's, and the
+// weapon node's local rotation written here reaches this frame's pose through the engine's own
+// update.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "src/math.h"
+#include "src/softbody.h"
+
+namespace phys::world {
+
+// --- Profile (hard-coded defaults until the config file, M5) ----------------------------------
+
+enum class Sex : uint8_t { kAny, kFemale, kMale };
+
+struct RegionDef {
+  std::string name;
+  std::string bone;  // the region's anchor: its centre and axes are in this bone's frame
+  soft::Shape shape;
+  soft::Dynamics dynamics;
+};
+
+struct GroupDef {
+  std::string name;
+  bool enabled = true;
+  Sex sex = Sex::kAny;
+  std::vector<RegionDef> regions;
+};
+
+struct WeaponDef {
+  bool enabled = true;
+  Vec3 tip{0, 25, 0};        // the swinging end, in the weapon model's frame (units)
+  float maxAngleDegrees = 10;
+  soft::Dynamics dynamics;
+};
+
+struct Profile {
+  std::string skeleton;  // lower case; NPC base forms with no skeleton path use the default
+  std::vector<GroupDef> groups;
+  WeaponDef weapon;
+};
+
+struct Settings {
+  bool enabled = true;
+  int maxActors = 16;
+  float maxDistance = 4096;  // units from the player
+  float timeScale = 1;       // multiplies the game's frame time
+};
+
+Profile& ActiveProfile();
+Settings& ActiveSettings();
+// Call after changing the profile's structure (adding or removing groups or regions).
+void ProfileChanged();
+
+// --- State (read by the menu, the debug view and, from M4, the GPU deformation) ---------------
+
+struct RegionState {
+  int group = -1, region = -1;  // indices into the profile
+  uintptr_t bone = 0;           // 0: the skeleton has no such bone
+  Transform boneWorld;          // this frame
+  Vec3 restWorld;               // the region's rigid centre this frame
+  Vec3 localOffset;             // in the bone's frame: what deforms meshes
+  soft::Particle particle;
+  soft::StepInfo lastStep;
+};
+
+struct WeaponState {
+  uintptr_t bone = 0, node = 0;  // `Weapon` bone; its first child, the weapon model (held)
+  Mat3 restRotation;             // the local rotation the game gives the model this frame
+  Mat3 swing;                    // simulated at the main loop, applied after the game's update
+  Mat3 written;                  // the local rotation written this frame
+  bool swinging = false;
+  float angleDegrees = 0;
+  Vec3 pivotWorld, tipWorld;
+  soft::Particle particle;
+};
+
+struct ActorState {
+  uint32_t refId = 0;
+  uintptr_t ref = 0, root = 0;  // root held while cached
+  std::string name;
+  bool female = false, player = false;
+  float distance = 0;
+  uint32_t seenFrame = 0;
+  std::vector<RegionState> regions;
+  WeaponState weapon;
+};
+
+const std::vector<ActorState>& Actors();
+
+struct Stats {
+  float seconds = 0;          // simulated frame time
+  int actors = 0, regions = 0, substeps = 0, resets = 0;
+  float cpuMicroseconds = 0;
+};
+const Stats& LastStats();
+
+// --- Frame ------------------------------------------------------------------------------------
+
+// kMessage_MainGameLoop.
+void Update();
+// The frame's first BeginScene: the game has set this frame's pose (and re-applied the
+// holstered weapon's local transform, which it does every frame), so the swing goes on top
+// here and the weapon's world transforms are recomputed before anything is drawn.
+void AfterGameUpdate();
+// kMessage_OnFramePresent: the next BeginScene starts a new frame.
+void FrameEnd();
+// Loads, exits: restores every weapon node and releases every held object.
+void Forget();
+// Pushes every region of an actor (0: all actors) by `velocity` units/s (the menu's kick).
+void Kick(uint32_t refId, const Vec3& velocity);
+// Self-test: forces the player's holstered weapon to this swing (degrees about the model's X
+// axis) instead of simulating; NaN returns to simulation.
+void ForceWeaponSwing(float degrees);
+// Self-test, called after the game's update (at frame present): for the player's swinging
+// weapon, the angles between what we wrote and what the engine holds now.
+struct WeaponCheck {
+  float localVsWritten = 0;     // the game rewrote our local rotation when > 0
+  float worldVsLocal = 0;       // the engine's world rotation vs bone world × current local
+  float worldVsRest = 0;        // how far the drawn model is turned from its rest pose
+};
+bool CheckWeaponPropagation(WeaponCheck& check);
+
+}  // namespace phys::world

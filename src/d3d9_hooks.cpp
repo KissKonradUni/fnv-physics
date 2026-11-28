@@ -66,8 +66,10 @@ using DrawPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMIT
 using DrawIndexedPrimitiveFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE,
                                                            INT, UINT, UINT, UINT, UINT);
 using ResetFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+using BeginSceneFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*);
 struct DeviceOriginals {
   ResetFn reset;
+  BeginSceneFn beginScene;
   CreateVertexShaderFn createVertexShader;
   SetVertexShaderFn setVertexShader;
   DrawPrimitiveFn drawPrimitive;
@@ -81,6 +83,11 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* self, D3DPRESENT_PARAMETER
   PHYS_LOG("d3d9: Reset -> %08lX", static_cast<unsigned long>(result));
   if (g_listener.afterReset) g_listener.afterReset(SUCCEEDED(result));
   return result;
+}
+
+HRESULT STDMETHODCALLTYPE BeginSceneHook(IDirect3DDevice9* self) {
+  if (g_listener.beforeBeginScene) g_listener.beforeBeginScene();
+  return g_deviceTables.Of(self)->beginScene(self);
 }
 
 HRESULT STDMETHODCALLTYPE CreateVertexShaderHook(IDirect3DDevice9* self, const DWORD* function,
@@ -118,6 +125,8 @@ void PatchDevice(IDirect3DDevice9* device) {
   void** vtable = *reinterpret_cast<void***>(device);
   originals->reset = reinterpret_cast<ResetFn>(
       PatchSlot(vtable, d3d9slot::kReset, reinterpret_cast<void*>(&ResetHook)));
+  originals->beginScene = reinterpret_cast<BeginSceneFn>(
+      PatchSlot(vtable, d3d9slot::kBeginScene, reinterpret_cast<void*>(&BeginSceneHook)));
   originals->createVertexShader = reinterpret_cast<CreateVertexShaderFn>(PatchSlot(
       vtable, d3d9slot::kCreateVertexShader, reinterpret_cast<void*>(&CreateVertexShaderHook)));
   originals->setVertexShader = reinterpret_cast<SetVertexShaderFn>(PatchSlot(

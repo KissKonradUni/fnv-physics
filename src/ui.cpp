@@ -197,8 +197,8 @@ void StatusTab(const Status& status) {
   if (ImGui::SmallButton("Reset")) pending = g_userScale = 1.0f;
   ImGui::Spacing();
   ImGui::TextWrapped(
-      "Physics and editing arrive in the next milestones. This build only observes: it hooks "
-      "the D3D9 device and reads the loaded actors.");
+      "Regions simulate and show in the debug view; meshes do not deform yet (that is the GPU "
+      "patch, next milestone). Holstered weapons sway.");
   HelpMarker("DESIGN.md in the repository has the plan and the milestones.");
 }
 
@@ -256,6 +256,7 @@ void ApplyTheme(float scale) {
 }
 
 bool Draw(overlay::InputMode& mode, const Status& status) {
+  DrawDebugView();
   const ImGuiIO& io = ImGui::GetIO();
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.02f, io.DisplaySize.y * 0.08f),
                           ImGuiCond_FirstUseEver);
@@ -268,6 +269,10 @@ bool Draw(overlay::InputMode& mode, const Status& status) {
   if (ImGui::Begin("FNV Physics", &open, flags)) {
     Header(mode);
     if (ImGui::BeginTabBar("tabs")) {
+      if (ImGui::BeginTabItem("Physics")) {
+        PhysicsTab();
+        ImGui::EndTabItem();
+      }
       if (ImGui::BeginTabItem("Actors")) {
         ActorsTab();
         ImGui::EndTabItem();

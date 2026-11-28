@@ -89,6 +89,18 @@ inline constexpr uintptr_t kBoneDataSize = 0x4C;      // SkinBoneData: SkinTrans
                                                       // (0x34), NiSphere (0x10), weights, count
 }  // namespace skin
 
+// NiRefObject: reference count at +0x04; the virtual at slot 0 destroys the object
+// (JIP netimmerse.h NiRefObject: `virtual void Destroy(bool doFree)` /*00*/).
+inline constexpr uintptr_t kRefCount = 0x04;
+inline constexpr uintptr_t kVtableDestroy = 0x00;
+
+// SceneGraph* singleton (JIP hooks.h / GameUI.cpp `ds:0x11DEB7C`); its main camera at +0xAC.
+// NiCamera::worldToCam (float[4][4], row-major) at +0x9C; NiCamera::WorldToScreen uses rows
+// 0, 1 and 3 for x, y and w (JIP netimmerse.cpp).
+inline constexpr uintptr_t kSceneGraphSingleton = 0x011DEB7C;
+inline constexpr uintptr_t kSceneGraphCamera = 0xAC;
+inline constexpr uintptr_t kCameraWorldToClip = 0x9C;
+
 // BSFadeNode: the scene root of a reference (vtable from the renderer project's measurement;
 // JIP class_vtbls.h kVtbl_BSFadeNode) and its owning reference.
 inline constexpr uintptr_t kBSFadeNodeVtable = 0x010A8F90;

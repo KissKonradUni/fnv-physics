@@ -54,7 +54,10 @@ add_library(fnv_physics SHARED
   src/screenshot.cpp
   src/selftest.cpp
   src/sm3.cpp
-  src/ui.cpp)
+  src/softbody.cpp
+  src/ui.cpp
+  src/ui_physics.cpp
+  src/world.cpp)
 target_include_directories(fnv_physics PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_options(fnv_physics PRIVATE /W4 /Oy- -Wno-unused-parameter
   $<$<COMPILE_LANGUAGE:CXX>:/EHsc /GR- /Zc:inline>)

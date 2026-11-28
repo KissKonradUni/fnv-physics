@@ -17,6 +17,12 @@
 //   menu <mode>         open the menu in mode menu|walk|watch, or close it with `off`;
 //                       `toggle` does what Home does
 //   expectmode <mode>   fail unless the menu is open in that mode
+//   debugview on|off    the menu's in-world debug view
+//   kick <speed>        push every simulated region up by speed units/s
+//   physics             log the simulation; fail on non-finite offsets or offsets outside
+//                       their limit, or when no region is simulated
+//   weaponswing <deg>   force the player's holstered weapon to swing (off: simulate again)
+//   checkweapon         fail unless the engine carried our weapon rotation into the pose
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.
 #pragma once

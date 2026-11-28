@@ -21,6 +21,9 @@ struct Listener {
   void (*shaderSet)(IDirect3DVertexShader9* shader) = nullptr;
   // Before DrawPrimitive / DrawIndexedPrimitive reaches the device.
   void (*beforeDraw)(uint32_t primitives) = nullptr;
+  // Before BeginScene reaches the device: the game has finished its update for the frame by
+  // the first one (world transforms are final, nothing is drawn yet).
+  void (*beforeBeginScene)() = nullptr;
   // Around IDirect3DDevice9::Reset: release DEFAULT-pool resources before, recreate after.
   void (*beforeReset)() = nullptr;
   void (*afterReset)(bool succeeded) = nullptr;

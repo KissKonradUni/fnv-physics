@@ -23,6 +23,11 @@ bool Draw(overlay::InputMode& mode, const Status& status);
 // The user's UI scale (slider in the Status tab), multiplied with the display scale.
 float UserScale();
 
+// The Physics tab and the in-world debug view (src/ui_physics.cpp).
+void PhysicsTab();
+void DrawDebugView();
+void SetDebugView(bool on);
+
 // Drops cached engine data (actor snapshot); call when the game loads or the menu closes.
 void Forget();
 

@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "src/math.h"
+
 namespace phys::scene {
 
 // Copies `size` bytes from `address`; false when the memory cannot be read.
@@ -40,10 +42,28 @@ std::vector<uintptr_t> SkinBones(uintptr_t geometry);
 // The reference whose BSFadeNode is an ancestor of `object`, or 0.
 uintptr_t OwnerReference(uintptr_t object);
 
-struct Vec3 {
-  float x = 0, y = 0, z = 0;
-};
+using phys::Vec3;
 Vec3 LocalTranslate(uintptr_t object);
 Vec3 WorldTranslate(uintptr_t object);
+
+// Writes `size` bytes to `address`; false when the memory cannot be written.
+bool SafeWrite(uintptr_t address, const void* data, size_t size);
+
+// Gamebryo reference counting: Hold keeps an object alive while we point at it across frames;
+// Release gives the reference back and destroys the object if it was the last (main thread).
+void Hold(uintptr_t object);
+void Release(uintptr_t object);
+
+// Recomputes the world transforms of `object` and everything below it from their local
+// transforms and the parent's world transform: plain math and memory writes, no engine call
+// (the engine's own UpdateDownwardPass hangs when called from inside BeginScene). Bounds are
+// not refreshed. Returns the number of objects written.
+int PropagateWorld(uintptr_t object, int maxObjects = 256);
+
+// BaseProcess::IsWeaponOut of an actor reference (false when it has no process).
+bool IsWeaponOut(uintptr_t actor);
+
+// The main camera's world-to-clip rows (x, y, w), or false when there is no camera.
+bool CameraRows(float rows[3][4]);
 
 }  // namespace phys::scene

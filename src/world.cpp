@@ -1,0 +1,372 @@
+#include "src/world.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+#include "src/engine.h"
+#include "src/log.h"
+#include "src/scene.h"
+
+namespace phys::world {
+namespace {
+
+constexpr float kDegrees = 57.2957795f;
+constexpr int kMaxHighActors = 256;
+// The default human skeleton: what NPC base forms without a skeleton path use (M1 census).
+constexpr const char kDefaultSkeleton[] = "characters\\_male\\skeleton.nif";
+constexpr const char kWeaponBone[] = "Weapon";
+
+// Defaults for the installed skeleton (Robert's NVCS-based). Placeholders until tuned in play:
+// gravity is off because the meshes are modelled in their resting, already sagging shape.
+Profile MakeDefaultProfile() {
+  Profile profile;
+  profile.skeleton = kDefaultSkeleton;
+
+  GroupDef breasts{"Breasts", true, Sex::kFemale, {}};
+  for (const char* side : {"breast.L", "breast.R"}) {
+    RegionDef region;
+    region.name = side[7] == 'L' ? "Left" : "Right";
+    region.bone = side;
+    region.shape.radii = {5.5f, 5.5f, 5.5f};
+    region.shape.falloff = 1.5f;
+    region.dynamics.frequency = 2.2f;
+    region.dynamics.damping = 0.2f;
+    region.dynamics.gravity = 0;
+    region.dynamics.limit = {2.5f, 2.5f, 2.5f};
+    breasts.regions.push_back(region);
+  }
+  GroupDef butt{"Buttocks", true, Sex::kFemale, {}};
+  for (const char* side : {"Bip01 L Buttock", "Bip01 R Buttock"}) {
+    RegionDef region;
+    region.name = side[6] == 'L' ? "Left" : "Right";
+    region.bone = side;
+    region.shape.radii = {6.5f, 6.5f, 6.5f};
+    region.shape.falloff = 1.5f;
+    region.dynamics.frequency = 2.8f;
+    region.dynamics.damping = 0.3f;
+    region.dynamics.gravity = 0;
+    region.dynamics.limit = {2.0f, 2.0f, 2.0f};
+    butt.regions.push_back(region);
+  }
+  profile.groups = {breasts, butt};
+  profile.weapon.dynamics.frequency = 2.0f;
+  profile.weapon.dynamics.damping = 0.15f;
+  profile.weapon.dynamics.gravity = 0;
+  profile.weapon.dynamics.limit = {8, 8, 8};
+  return profile;
+}
+
+Profile g_profile = MakeDefaultProfile();
+Settings g_settings;
+uint32_t g_profileVersion = 1, g_boundVersion = 0;
+std::vector<ActorState> g_actors;
+Stats g_stats;
+uint32_t g_frame = 0;
+float g_forcedSwing = NAN;
+bool g_appliedThisFrame = false;
+DWORD g_mainThread = 0;          // the thread of xNVSE's main-loop message
+uint32_t g_beginScenes = 0;      // BeginScene calls this frame (diagnostics)
+
+std::string Lower(std::string text) {
+  for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+  return text;
+}
+
+Transform WorldTransform(uintptr_t object) {
+  return scene::Get<Transform>(object + engine::av::kWorldRotate);
+}
+
+// --- Weapon node ----------------------------------------------------------------------------
+
+void RestoreWeapon(WeaponState& weapon) {
+  if (weapon.node) {
+    scene::SafeWrite(weapon.node + engine::av::kLocalRotate, &weapon.restRotation,
+                     sizeof weapon.restRotation);
+    scene::Release(weapon.node);
+  }
+  weapon.node = 0;
+  weapon.swinging = false;
+  weapon.angleDegrees = 0;
+  soft::Reset(weapon.particle);
+}
+
+void UpdateWeapon(ActorState& actor, float seconds) {
+  WeaponState& weapon = actor.weapon;
+  const WeaponDef& def = g_profile.weapon;
+  // the model is the first child of the `Weapon` bone; it changes when the weapon does
+  uintptr_t node = 0;
+  if (weapon.bone)
+    for (uintptr_t child : scene::Children(weapon.bone))
+      if (scene::IsNode(child)) {
+        node = child;
+        break;
+      }
+  const bool holstered = node && !scene::IsWeaponOut(actor.ref);
+  if (!def.enabled || !holstered || node != weapon.node) RestoreWeapon(weapon);
+  if (!def.enabled || !holstered) return;
+  if (!weapon.node) {
+    weapon.node = node;
+    scene::Hold(node);
+    weapon.restRotation = scene::Get<Mat3>(node + engine::av::kLocalRotate);
+  }
+
+  // Pendulum: the tip of the weapon swings about the model's origin, in the bone's frame.
+  const Transform parent = WorldTransform(weapon.bone);
+  const Vec3 restLocalTranslate = scene::Get<Vec3>(node + engine::av::kLocalTranslate);
+  const Vec3 restDirection = weapon.restRotation * def.tip;  // in the bone's frame
+  weapon.pivotWorld = parent.Apply(restLocalTranslate);
+  const Vec3 target = weapon.pivotWorld + parent.ApplyDirection(restDirection);
+  Mat3 swing;
+  if (std::isnan(g_forcedSwing) || !actor.player) {
+    soft::Step(weapon.particle, def.dynamics, target, parent.rotate * weapon.restRotation,
+               seconds);
+    const Vec3 current = parent.InverseDirection(target + weapon.particle.offset - weapon.pivotWorld);
+    swing = soft::SwingRotation(restDirection, current, def.maxAngleDegrees / kDegrees);
+  } else {
+    swing = AxisAngle(weapon.restRotation * Vec3{1, 0, 0}, g_forcedSwing / kDegrees);
+  }
+  // applied after the game's update (AfterGameUpdate): it re-sets the model's local rotation
+  weapon.swing = swing;
+  weapon.tipWorld = weapon.pivotWorld + parent.ApplyDirection(swing * restDirection);
+  const float cosine = (swing.m[0][0] + swing.m[1][1] + swing.m[2][2] - 1) * 0.5f;
+  weapon.angleDegrees = std::acos(std::clamp(cosine, -1.0f, 1.0f)) * kDegrees;
+  weapon.swinging = true;
+}
+
+// --- Actors -----------------------------------------------------------------------------------
+
+void Drop(ActorState& actor) {
+  RestoreWeapon(actor.weapon);
+  scene::Release(actor.root);
+  actor.root = 0;
+}
+
+bool SkeletonMatches(uintptr_t base) {
+  std::string path = Lower(scene::String(scene::Get<uintptr_t>(base + engine::actorBase::kModelPath)));
+  if (path.empty()) path = kDefaultSkeleton;
+  return path == Lower(g_profile.skeleton);
+}
+
+bool SexMatches(Sex sex, bool female) {
+  return sex == Sex::kAny || (sex == Sex::kFemale) == female;
+}
+
+// Binds the profile's regions to this actor's bones (after a new root or profile change).
+void Bind(ActorState& actor) {
+  actor.regions.clear();
+  for (int g = 0; g < int(g_profile.groups.size()); ++g) {
+    const GroupDef& group = g_profile.groups[g];
+    if (!group.enabled || !SexMatches(group.sex, actor.female)) continue;
+    for (int r = 0; r < int(group.regions.size()); ++r) {
+      RegionState state;
+      state.group = g;
+      state.region = r;
+      state.bone = scene::Find(actor.root, group.regions[r].bone.c_str());
+      actor.regions.push_back(state);
+    }
+  }
+  actor.weapon.bone = scene::Find(actor.root, kWeaponBone);
+}
+
+struct Candidate {
+  uintptr_t ref;
+  float distance;
+  bool player;
+};
+
+std::vector<Candidate> Candidates() {
+  using scene::Get;
+  std::vector<Candidate> out;
+  const uintptr_t player = Get<uintptr_t>(engine::kPlayerSingleton);
+  if (!player) return out;
+  const Vec3 origin = Get<Vec3>(player + engine::refr::kPosition);
+  // the third-person body is not drawn in first person, shadow included
+  if (Get<uint8_t>(player + engine::kPlayerIsThirdPerson)) out.push_back({player, 0, true});
+  uintptr_t node = engine::kHighActors;
+  for (int i = 0; node && i < kMaxHighActors; ++i) {
+    const uintptr_t ref = Get<uintptr_t>(node);
+    node = Get<uintptr_t>(node + sizeof(uintptr_t));
+    if (!ref || ref == player) continue;
+    const float distance = Length(Get<Vec3>(ref + engine::refr::kPosition) - origin);
+    if (distance <= g_settings.maxDistance) out.push_back({ref, distance, false});
+  }
+  std::sort(out.begin(), out.end(),
+            [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+  if (int(out.size()) > g_settings.maxActors) out.resize(std::max(g_settings.maxActors, 0));
+  return out;
+}
+
+ActorState* Track(const Candidate& candidate) {
+  using scene::Get;
+  const uint32_t refId = Get<uint32_t>(candidate.ref + engine::form::kRefId);
+  const uintptr_t base = Get<uintptr_t>(candidate.ref + engine::refr::kBaseForm);
+  const uint8_t baseType = Get<uint8_t>(base + engine::form::kType);
+  if (baseType != engine::form::kTypeNpc && baseType != engine::form::kTypeCreature) return nullptr;
+  if (!SkeletonMatches(base)) return nullptr;
+  const uintptr_t renderState = Get<uintptr_t>(candidate.ref + engine::refr::kRenderState);
+  const uintptr_t root = renderState ? Get<uintptr_t>(renderState + engine::refr::kRenderStateRoot) : 0;
+  if (!root) return nullptr;
+
+  auto found = std::find_if(g_actors.begin(), g_actors.end(),
+                            [&](const ActorState& a) { return a.refId == refId; });
+  if (found == g_actors.end()) {
+    g_actors.emplace_back();
+    found = g_actors.end() - 1;
+    found->refId = refId;
+  }
+  ActorState& actor = *found;
+  actor.ref = candidate.ref;
+  actor.player = candidate.player;
+  actor.distance = candidate.distance;
+  actor.seenFrame = g_frame;
+  if (actor.root != root || g_boundVersion != g_profileVersion) {
+    if (actor.root != root) {
+      Drop(actor);
+      actor.root = root;
+      scene::Hold(root);
+      actor.name = baseType == engine::form::kTypeNpc || baseType == engine::form::kTypeCreature
+                       ? scene::String(Get<uintptr_t>(base + engine::actorBase::kFullName))
+                       : std::string();
+      actor.female = baseType == engine::form::kTypeNpc &&
+                     (Get<uint32_t>(base + engine::actorBase::kFlags) &
+                      engine::actorBase::kFlagFemale) != 0;
+    }
+    Bind(actor);
+  }
+  return &actor;
+}
+
+}  // namespace
+
+Profile& ActiveProfile() { return g_profile; }
+Settings& ActiveSettings() { return g_settings; }
+void ProfileChanged() { ++g_profileVersion; }
+const std::vector<ActorState>& Actors() { return g_actors; }
+const Stats& LastStats() { return g_stats; }
+
+void Update() {
+  g_mainThread = GetCurrentThreadId();
+  LARGE_INTEGER start, end, frequency;
+  QueryPerformanceCounter(&start);
+  ++g_frame;
+  Stats stats;
+  const float gameSeconds = scene::Get<float>(engine::kSecondsPassed);
+  stats.seconds = std::isfinite(gameSeconds) ? std::max(gameSeconds, 0.0f) * g_settings.timeScale : 0;
+
+  // While a game menu is open nothing moves (the game's frame time is 0 then too), but the
+  // state is kept: the Pip-Boy must not reset every region.
+  if (g_settings.enabled && engine::GameMenuOpen())
+    for (ActorState& actor : g_actors) actor.seenFrame = g_frame;
+  if (g_settings.enabled && !engine::GameMenuOpen()) {
+    const std::vector<Candidate> candidates = Candidates();
+    for (const Candidate& candidate : candidates) {
+      ActorState* actor = Track(candidate);
+      if (!actor) continue;
+      ++stats.actors;
+      for (RegionState& region : actor->regions) {
+        if (!region.bone) continue;
+        const RegionDef& def = g_profile.groups[region.group].regions[region.region];
+        region.boneWorld = WorldTransform(region.bone);
+        region.restWorld = region.boneWorld.Apply(def.shape.centre);
+        region.lastStep = soft::Step(region.particle, def.dynamics, region.restWorld,
+                                     region.boneWorld.rotate, stats.seconds);
+        region.localOffset = soft::LocalOffset(region.particle, region.boneWorld.rotate,
+                                               region.boneWorld.scale);
+        ++stats.regions;
+        stats.substeps += region.lastStep.substeps;
+        stats.resets += region.lastStep.reset;
+      }
+      UpdateWeapon(*actor, stats.seconds);
+    }
+    g_boundVersion = g_profileVersion;
+  }
+  // actors no longer simulated give everything back
+  for (auto it = g_actors.begin(); it != g_actors.end();) {
+    if (it->seenFrame == g_frame && g_settings.enabled) {
+      ++it;
+      continue;
+    }
+    Drop(*it);
+    it = g_actors.erase(it);
+  }
+  QueryPerformanceCounter(&end);
+  QueryPerformanceFrequency(&frequency);
+  stats.cpuMicroseconds = float(double(end.QuadPart - start.QuadPart) * 1e6 / double(frequency.QuadPart));
+  g_stats = stats;
+}
+
+void AfterGameUpdate() {
+  ++g_beginScenes;
+  const DWORD thread = GetCurrentThreadId();
+  static uint32_t logged = 0;
+  if (logged < 3 && g_beginScenes == 1) {
+    ++logged;
+    PHYS_LOG("world: first BeginScene of the frame on thread %lu (main loop thread %lu)", thread,
+             g_mainThread);
+  }
+  if (g_appliedThisFrame) return;
+  g_appliedThisFrame = true;
+  // the engine's node update is only safe on the thread that runs the game's update
+  if (thread != g_mainThread) return;
+  for (ActorState& actor : g_actors) {
+    WeaponState& weapon = actor.weapon;
+    if (!weapon.swinging || !weapon.node) continue;
+    // the game has just re-applied the model's local rotation: that is this frame's rest
+    weapon.restRotation = scene::Get<Mat3>(weapon.node + engine::av::kLocalRotate);
+    weapon.written = weapon.swing * weapon.restRotation;
+    scene::SafeWrite(weapon.node + engine::av::kLocalRotate, &weapon.written, sizeof weapon.written);
+    scene::PropagateWorld(weapon.node);
+  }
+}
+
+void FrameEnd() {
+  static uint32_t frames = 0;
+  if (++frames % 600 == 0) PHYS_LOG("world: %u BeginScene calls in the last frame", g_beginScenes);
+  g_beginScenes = 0;
+  g_appliedThisFrame = false;
+}
+
+void Forget() {
+  for (ActorState& actor : g_actors) Drop(actor);
+  g_actors.clear();
+  PHYS_LOG("world: state cleared");
+}
+
+void Kick(uint32_t refId, const Vec3& velocity) {
+  for (ActorState& actor : g_actors) {
+    if (refId && actor.refId != refId) continue;
+    for (RegionState& region : actor.regions) {
+      // Verlet carries velocity in the previous position
+      const float step = region.particle.lastStep > 0 ? region.particle.lastStep : 1.0f / 240;
+      region.particle.previous -= velocity * step;
+    }
+    const float step = actor.weapon.particle.lastStep > 0 ? actor.weapon.particle.lastStep : 1.0f / 240;
+    actor.weapon.particle.previous -= velocity * step;
+  }
+}
+
+void ForceWeaponSwing(float degrees) { g_forcedSwing = degrees; }
+
+bool CheckWeaponPropagation(WeaponCheck& check) {
+  auto angle = [](const Mat3& a, const Mat3& b) {
+    const Mat3 d = a * b.Transposed();
+    const float cosine = std::clamp((d.m[0][0] + d.m[1][1] + d.m[2][2] - 1) * 0.5f, -1.0f, 1.0f);
+    return std::acos(cosine) * kDegrees;
+  };
+  for (const ActorState& actor : g_actors) {
+    if (!actor.player || !actor.weapon.node || !actor.weapon.bone) continue;
+    const Mat3 parent = WorldTransform(actor.weapon.bone).rotate;
+    const Mat3 local = scene::Get<Mat3>(actor.weapon.node + engine::av::kLocalRotate);
+    const Mat3 world = WorldTransform(actor.weapon.node).rotate;
+    check.localVsWritten = angle(local, actor.weapon.written);
+    check.worldVsLocal = angle(world, parent * local);
+    check.worldVsRest = angle(world, parent * actor.weapon.restRotation);
+    return true;
+  }
+  return false;
+}
+
+}  // namespace phys::world

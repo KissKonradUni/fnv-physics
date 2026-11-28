@@ -178,3 +178,20 @@ docs/shader-census.md has the numbers.
   1.5% (60 fps: 0.9%, jittered 25-200 fps: 1.4%).
 - **The falloff is never evaluated in world space** (weights off by 0.004 there): the GPU works
   in each mesh's bind space.
+
+## 2026-11-28 — M3 in game: regions, weapon sway, debug view
+
+- `src/world.*` simulates the player (third person) and high-process actors within range:
+  regions bound to bones by name, cached per root node, which is held by reference.
+- **The game re-applies the holstered weapon model's local transform every frame**, before its
+  update (measured: a rotation written at the main-loop message was gone by render). The swing
+  is simulated at the main loop and applied at the frame's first BeginScene (after the game's
+  update, before any draw), on top of the local rotation the game just set.
+- **Calling the engine's `UpdateDownwardPass` from inside BeginScene hangs the game** (no crash
+  log; one BeginScene per frame, main thread). The weapon subtree's world transforms are
+  recomputed by hand instead (world = parent world ∘ local, written into the nodes; bounds not
+  refreshed). Measured after the game's update: local = written, world = bone × local, a
+  forced 20° swing shows as 20° from rest.
+- Defaults (placeholders, gravity off): breasts on `breast.L/R` (2.2 Hz, ζ 0.2, limit 2.5),
+  buttocks on `Bip01 L/R Buttock` (2.8 Hz, ζ 0.3, limit 2), weapon tip (0, 25, 0), 10° max.
+- Cost: 8 to 12 µs per frame for 3 actors and 8 regions.

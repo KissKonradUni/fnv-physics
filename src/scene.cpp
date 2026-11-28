@@ -132,6 +132,82 @@ uintptr_t OwnerReference(uintptr_t object) {
   return 0;
 }
 
+bool SafeWrite(uintptr_t address, void const* data, size_t size) {
+  if (address < 0x10000) return false;
+  __try {
+    std::memcpy(reinterpret_cast<void*>(address), data, size);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+void Hold(uintptr_t object) {
+  if (object) InterlockedIncrement(reinterpret_cast<volatile LONG*>(object + engine::kRefCount));
+}
+
+void Release(uintptr_t object) {
+  if (!object) return;
+  if (InterlockedDecrement(reinterpret_cast<volatile LONG*>(object + engine::kRefCount)) != 0)
+    return;
+  // ours was the last reference: destroy as the engine's smart pointers do
+  using Destroy = void(__thiscall*)(uintptr_t self, uint8_t free);
+  const uintptr_t function = Get<uintptr_t>(Get<uintptr_t>(object) + engine::kVtableDestroy);
+  if (function) reinterpret_cast<Destroy>(function)(object, 1);
+}
+
+int PropagateWorld(uintptr_t object, int maxObjects) {
+  const uintptr_t parent = Get<uintptr_t>(object + engine::av::kParent);
+  if (!parent) return 0;
+  struct Item {
+    uintptr_t object;
+    Transform parentWorld;
+  };
+  std::vector<Item> stack{{object, Get<Transform>(parent + engine::av::kWorldRotate)}};
+  int written = 0;
+  while (!stack.empty() && written < maxObjects) {
+    const Item item = stack.back();
+    stack.pop_back();
+    const Transform local = Get<Transform>(item.object + engine::av::kLocalRotate);
+    const Transform world = item.parentWorld * local;
+    if (!SafeWrite(item.object + engine::av::kWorldRotate, &world, sizeof world)) continue;
+    ++written;
+    if (IsNode(item.object))
+      for (uintptr_t child : Children(item.object)) stack.push_back({child, world});
+  }
+  return written;
+}
+
+bool IsWeaponOut(uintptr_t actor) {
+  const uintptr_t process = Get<uintptr_t>(actor + engine::refr::kBaseProcess);
+  if (!process) return false;
+  const uintptr_t function = Get<uintptr_t>(Get<uintptr_t>(process) + engine::kVtableIsWeaponOut);
+  if (!function) return false;
+  // an MSVC bool return is only defined in AL: read a byte
+  using IsWeaponOutFn = uint8_t(__thiscall*)(uintptr_t self);
+  uint8_t out = 0;
+  __try {
+    out = reinterpret_cast<IsWeaponOutFn>(function)(process);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    out = 0;
+  }
+  return out != 0;
+}
+
+bool CameraRows(float rows[3][4]) {
+  const uintptr_t graph = Get<uintptr_t>(engine::kSceneGraphSingleton);
+  const uintptr_t camera = graph ? Get<uintptr_t>(graph + engine::kSceneGraphCamera) : 0;
+  if (!camera) return false;
+  float matrix[4][4];
+  if (!SafeRead(camera + engine::kCameraWorldToClip, matrix, sizeof matrix)) return false;
+  for (int column = 0; column < 4; ++column) {
+    rows[0][column] = matrix[0][column];
+    rows[1][column] = matrix[1][column];
+    rows[2][column] = matrix[3][column];
+  }
+  return true;
+}
+
 Vec3 LocalTranslate(uintptr_t object) { return Get<Vec3>(object + engine::av::kLocalTranslate); }
 Vec3 WorldTranslate(uintptr_t object) { return Get<Vec3>(object + engine::av::kWorldTranslate); }
 

@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -18,6 +19,8 @@
 #include "src/paths.h"
 #include "src/report.h"
 #include "src/screenshot.h"
+#include "src/ui.h"
+#include "src/world.h"
 
 namespace phys::selftest {
 namespace {
@@ -38,7 +41,7 @@ std::vector<std::string> g_lines;
 size_t g_next = 0;
 bool g_active = false, g_finished = false;
 
-enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot, Census };
+enum class Pending { None, WaitMenu, Dismiss, WaitLoad, WaitMs, Shot, Census, CheckWeapon };
 Pending g_pending = Pending::None;
 std::string g_current;  // the command being run, for messages
 ULONGLONG g_deadline = 0, g_until = 0;
@@ -158,6 +161,49 @@ void StartCommand(const std::string& line) {
     if (!overlay::IsOpen()) return Fail("the menu is closed");
     if (arg != kModes[mode]) return Fail(std::string("the menu is in ") + kModes[mode]);
     Done();
+  } else if (verb == "debugview") {
+    ui::SetDebugView(arg == "on");
+    Done();
+  } else if (verb == "kick") {
+    world::Kick(0, {0, 0, std::strtof(arg.c_str(), nullptr)});
+    Done();
+  } else if (verb == "physics") {
+    const world::Stats& stats = world::LastStats();
+    int regions = 0, outside = 0, broken = 0;
+    float largest = 0;
+    for (const world::ActorState& actor : world::Actors()) {
+      for (const world::RegionState& region : actor.regions) {
+        if (!region.bone) continue;
+        ++regions;
+        const world::RegionDef& def =
+            world::ActiveProfile().groups[region.group].regions[region.region];
+        const Vec3 o = region.localOffset, l = def.dynamics.limit;
+        if (!Finite(o)) ++broken;
+        const float extent = (o.x * o.x) / (l.x * l.x) + (o.y * o.y) / (l.y * l.y) +
+                             (o.z * o.z) / (l.z * l.z);
+        // the limit holds in the bone's frame before its scale: allow scale and rounding
+        if (extent > 1.05f) ++outside;
+        largest = std::max(largest, Length(o));
+        PHYS_LOG("selftest: physics %08X %s %s offset (%.3f %.3f %.3f) substeps %d", actor.refId,
+                 actor.name.c_str(), def.bone.c_str(), o.x, o.y, o.z, region.lastStep.substeps);
+      }
+      if (actor.weapon.swinging)
+        PHYS_LOG("selftest: physics %08X weapon swing %.2f deg", actor.refId,
+                 actor.weapon.angleDegrees);
+    }
+    PHYS_LOG("selftest: physics: %d actors, %d regions, largest offset %.3f, %.0f us, frame %.2f ms",
+             stats.actors, regions, largest, stats.cpuMicroseconds, stats.seconds * 1000);
+    if (!regions) return Fail("no region is simulated");
+    if (broken) return Fail(std::to_string(broken) + " regions with non-finite offsets");
+    if (outside) return Fail(std::to_string(outside) + " regions outside their limit");
+    Done(std::to_string(regions) + " regions, largest offset " + std::to_string(largest));
+  } else if (verb == "weaponswing") {
+    world::ForceWeaponSwing(arg == "off" ? NAN : std::strtof(arg.c_str(), nullptr));
+    Done();
+  } else if (verb == "checkweapon") {
+    // measured at the next frame present, after the game's update and render
+    g_pending = Pending::CheckWeapon;
+    g_shotDone = false;
   } else if (verb == "quit") {
     Finish("ok");
   } else {
@@ -306,6 +352,14 @@ void Tick() {
           Fail("cannot write draws.tsv");
       }
       break;
+    case Pending::CheckWeapon:
+      if (g_shotDone) {
+        if (g_shotOk)
+          Done(g_shotDetail);
+        else
+          Fail(g_shotDetail);
+      }
+      break;
     case Pending::None: break;
   }
 }
@@ -315,6 +369,22 @@ void Present(bool loading) {
   const bool busy = loading || engine::MenuVisible(engine::kMenuLoading) ||
                     engine::MenuVisible(engine::kMenuStart);
   g_calmFrames = busy ? 0 : g_calmFrames + 1;
+  if (g_pending == Pending::CheckWeapon && !g_shotDone) {
+    world::WeaponCheck check;
+    g_shotDone = true;
+    if (!world::CheckWeaponPropagation(check)) {
+      g_shotOk = false;
+      g_shotDetail = "the player has no holstered weapon";
+    } else {
+      char text[160];
+      std::snprintf(text, sizeof text,
+                    "local vs written %.2f deg, world vs bone x local %.2f deg, world vs rest %.2f deg",
+                    check.localVsWritten, check.worldVsLocal, check.worldVsRest);
+      PHYS_LOG("selftest: weapon after the game's update: %s", text);
+      g_shotDetail = text;
+      g_shotOk = check.localVsWritten < 0.5f && check.worldVsLocal < 0.5f;
+    }
+  }
   if (g_pending == Pending::Shot && !g_shotDone) {
     if (engine::MenuVisible(engine::kMenuMessage)) {
       g_shotOk = false;
