@@ -2,7 +2,8 @@
 // OnFramePresent, toggled with Home. Input modes decide what the game still receives:
 //   Menu   keyboard and mouse go to the menu
 //   Walk   the mouse goes to the menu, the keyboard to the game (walk around while tuning)
-//   Watch  the menu is shown but takes no input
+//   Watch  the menu is shown but takes no input; Home closes it, and reopening returns to the
+//          last interactive mode
 // The menu hides and gives input back while a game menu is open, the game is not in the
 // foreground, or a loading screen shows. Everything runs on the game's main thread.
 #pragma once
@@ -22,6 +23,9 @@ void AfterReset(bool succeeded);
 // For the self-test: open in a mode, or close.
 void SetOpen(bool open, InputMode mode);
 bool IsOpen();
+// What Home does, for the self-test (reopening from Watch restores an interactive mode).
+void ToggleForTest();
+InputMode Mode();
 // kMessage_ExitGame: give everything back.
 void Stop();
 

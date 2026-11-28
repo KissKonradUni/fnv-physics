@@ -147,8 +147,16 @@ void StartCommand(const std::string& line) {
       overlay::SetOpen(true, overlay::InputMode::kWalk);
     else if (arg == "watch")
       overlay::SetOpen(true, overlay::InputMode::kWatch);
+    else if (arg == "toggle")
+      overlay::ToggleForTest();
     else
       return Fail("menu needs menu, walk, watch or off");
+    Done();
+  } else if (verb == "expectmode") {
+    static constexpr const char* kModes[] = {"menu", "walk", "watch"};
+    const int mode = int(overlay::Mode());
+    if (!overlay::IsOpen()) return Fail("the menu is closed");
+    if (arg != kModes[mode]) return Fail(std::string("the menu is in ") + kModes[mode]);
     Done();
   } else if (verb == "quit") {
     Finish("ok");

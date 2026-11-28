@@ -1,5 +1,6 @@
 # M2: the menu draws over the game in each mode and closes again (input itself is the
-# owner's to try in play: the cursor and keys come from the real devices).
+# owner's to try in play: the cursor and keys come from the real devices). Watch must not
+# lock the menu: Home (toggle) twice returns to the last interactive mode.
 waitmenu
 dismiss
 load quicksave
@@ -13,6 +14,9 @@ shot menu_walk
 menu watch
 wait 300
 shot menu_watch
+menu toggle
+menu toggle
+expectmode walk
 menu off
 wait 300
 shot menu_closed

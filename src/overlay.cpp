@@ -33,8 +33,10 @@ namespace {
 
 constexpr UINT kToggleKey = VK_HOME;    // owner choice
 constexpr SHORT kKeyDownNow = SHORT(0x8000);  // GetAsyncKeyState: key is down
-constexpr float kBaseHeight = 1080.0f;  // UI sizes are designed for this display height
-constexpr float kBaseFontPixels = 17.0f;
+// UI sizes are designed for this display height (owner: 17 px at 1080 lines scaled to 1440
+// lines was a bit big); the user's scale slider multiplies the result.
+constexpr float kBaseHeight = 1200.0f;
+constexpr float kBaseFontPixels = 16.0f;
 // Fonts tried in order from the Windows fonts folder (Wine's prefix has Tahoma and Arial).
 constexpr const char* kFonts[] = {"segoeui.ttf", "tahoma.ttf", "arial.ttf"};
 
@@ -43,6 +45,8 @@ State g_state = State::kIdle;
 bool g_open = false;
 bool g_visible = false;  // drawn this frame (open, game in front, no game menu)
 InputMode g_mode = InputMode::kWalk;
+InputMode g_lastInteractive = InputMode::kWalk;  // reopening never lands in Watch
+float g_displayScale = 1.0f, g_appliedScale = 0.0f;
 bool g_filter = false;
 HWND g_window = nullptr;
 IDirect3DDevice9* g_device = nullptr;
@@ -164,9 +168,10 @@ bool Init(IDirect3DDevice9* device) {
   io.IniFilename = nullptr;  // nothing is written into the game folder
   io.LogFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  const float scale = std::max(1.0f, float(g_backBuffer.cy) / kBaseHeight);
-  LoadFont(io, std::round(kBaseFontPixels * scale));
-  ui::ApplyTheme(scale);
+  g_displayScale = float(g_backBuffer.cy) / kBaseHeight;
+  LoadFont(io, kBaseFontPixels);  // ImGui 1.92+ rasterizes any size on demand
+  ImGui::GetStyle().FontSizeBase = kBaseFontPixels;
+  g_appliedScale = 0.0f;  // the first frame applies theme and scale
   // The Win32 backend only translates the key messages synthesized from DirectInput.
   const bool win32 = ImGui_ImplWin32_Init(g_window);
   const bool dx9 = win32 && ImGui_ImplDX9_Init(device);
@@ -179,8 +184,8 @@ bool Init(IDirect3DDevice9* device) {
     return false;
   }
   g_device = device;
-  PHYS_LOG("overlay: ImGui %s ready on %ldx%ld (UI scale %.2f)", IMGUI_VERSION, g_backBuffer.cx,
-           g_backBuffer.cy, scale);
+  PHYS_LOG("overlay: ImGui %s ready on %ldx%ld (display scale %.2f)", IMGUI_VERSION,
+           g_backBuffer.cx, g_backBuffer.cy, g_displayScale);
   return true;
 }
 
@@ -219,6 +224,14 @@ void Render(IDirect3DDevice9* device) {
     io.AddMouseButtonEvent(i, interactive && (GetAsyncKeyState(kButtons[i]) & kKeyDownNow) != 0);
   io.MouseDrawCursor = interactive;  // the game hides the system cursor
 
+  // Theme and sizes follow the display and the user's slider; re-applied only on change.
+  g_displayScale = float(desc.Height) / kBaseHeight;
+  const float scale = std::clamp(g_displayScale * ui::UserScale(), 0.5f, 4.0f);
+  if (scale != g_appliedScale) {
+    ui::ApplyTheme(scale);
+    ImGui::GetStyle().FontScaleMain = scale;
+    g_appliedScale = scale;
+  }
   ImGui_ImplDX9_NewFrame();
   ImGui::NewFrame();
   ui::Status status;
@@ -231,6 +244,7 @@ void Render(IDirect3DDevice9* device) {
     g_open = false;
     PHYS_LOG("overlay: closed (window button)");
   }
+  if (g_mode != InputMode::kWatch) g_lastInteractive = g_mode;
   ImGui::Render();
 
   // Draw onto the back buffer; the backend saves and restores every other device state with a
@@ -264,6 +278,9 @@ void PollToggle() {
   const bool down = (GetAsyncKeyState(kToggleKey) & kKeyDownNow) != 0;
   if (down && !wasDown && GameForeground() && !engine::GameMenuOpen()) {
     g_open = !g_open;
+    // Watch takes no input, so its only way out is Home: reopening restores the last
+    // interactive mode instead of locking the menu again (owner, 2026-11-28).
+    if (g_open && g_mode == InputMode::kWatch) g_mode = g_lastInteractive;
     if (!g_open) ui::Forget();
     PHYS_LOG("overlay: %s (Home)", g_open ? "opened" : "closed");
   }
@@ -327,11 +344,20 @@ void AfterReset(bool succeeded) {
 void SetOpen(bool open, InputMode mode) {
   g_open = open;
   g_mode = mode;
+  if (mode != InputMode::kWatch) g_lastInteractive = mode;
   if (!open) ui::Forget();
   PHYS_LOG("overlay: %s by the self-test", open ? "opened" : "closed");
 }
 
 bool IsOpen() { return g_open; }
+
+void ToggleForTest() {
+  g_open = !g_open;
+  if (g_open && g_mode == InputMode::kWatch) g_mode = g_lastInteractive;
+  PHYS_LOG("overlay: %s (self-test toggle, mode %d)", g_open ? "opened" : "closed", int(g_mode));
+}
+
+InputMode Mode() { return g_mode; }
 
 void Stop() {
   g_open = false;

@@ -24,6 +24,8 @@ constexpr ImVec4 kBad{0.90f, 0.38f, 0.32f, 1.00f};
 actors::Snapshot g_snapshot;
 int g_snapshotAge = kSnapshotFrames;
 uint32_t g_selected = 0;  // refId of the selected actor
+float g_userScale = 1.0f;  // session only until the config file exists (M5)
+constexpr float kMinUserScale = 0.6f, kMaxUserScale = 2.0f;
 
 ImVec4 Mix(const ImVec4& a, const ImVec4& b, float t) {
   return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
@@ -66,10 +68,13 @@ void Header(overlay::InputMode& mode) {
     mode = overlay::InputMode::kWalk;
   ImGui::SameLine();
   if (ModeButton("Watch", mode == overlay::InputMode::kWatch,
-                 "The menu stays on screen but takes no input. Home twice to get it back."))
+                 "The menu stays on screen but takes no input. Home closes it; opening it "
+                 "again returns to the last interactive mode."))
     mode = overlay::InputMode::kWatch;
   ImGui::SameLine();
-  ImGui::TextColored(kTextDim, "   Home closes");
+  ImGui::TextColored(kTextDim, mode == overlay::InputMode::kWatch
+                                    ? "   Home closes; reopening makes it interactive"
+                                    : "   Home closes");
   ImGui::Separator();
 }
 
@@ -182,6 +187,14 @@ void StatusTab(const Status& status) {
   ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
   ImGui::Text("%ux%u, %.2f ms per frame", status.displayWidth, status.displayHeight,
               status.frameMs);
+  ImGui::SeparatorText("Menu");
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+  // applied on release: the style is rebuilt for a new scale, not while dragging
+  static float pending = g_userScale;
+  ImGui::SliderFloat("UI scale", &pending, kMinUserScale, kMaxUserScale, "%.2f");
+  if (ImGui::IsItemDeactivatedAfterEdit()) g_userScale = pending;
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Reset")) pending = g_userScale = 1.0f;
   ImGui::Spacing();
   ImGui::TextWrapped(
       "Physics and editing arrive in the next milestones. This build only observes: it hooks "
@@ -269,6 +282,8 @@ bool Draw(overlay::InputMode& mode, const Status& status) {
   ImGui::End();
   return open;
 }
+
+float UserScale() { return g_userScale; }
 
 void Forget() {
   g_snapshot = {};

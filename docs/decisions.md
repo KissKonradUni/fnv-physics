@@ -143,3 +143,13 @@ docs/shader-census.md has the numbers.
 - Font: the first of Segoe UI, Tahoma, Arial in the Windows fonts folder (Wine: Tahoma),
   17 px at 1080 lines, scaled with the display height. `imgui.ini` is never written.
 - The self-test checks that the menu draws in each mode; input itself is the owner's to try.
+
+## 2026-11-28 — Menu fixes after the owner's first try
+
+- **Watch could lock the menu:** it takes no input and Home reopened it in Watch again. Home
+  now reopens in the last interactive mode (Walk by default); `tests/selftest/menu.txt`
+  checks it.
+- **Scale was a bit big at 3440x1440** (17 px × 1440/1080 = 23 px). Now a 16 px base scaled by
+  height / 1200 (19 px at 1440 lines, 14 px at 1080), times a UI scale slider in the Status
+  tab (0.6 to 2.0, session only until the config file exists in M5). ImGui 1.93 rasterizes
+  fonts at any size, so one TTF load serves every scale.

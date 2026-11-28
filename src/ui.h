@@ -20,6 +20,9 @@ void ApplyTheme(float scale);
 // close button was pressed.
 bool Draw(overlay::InputMode& mode, const Status& status);
 
+// The user's UI scale (slider in the Status tab), multiplied with the display scale.
+float UserScale();
+
 // Drops cached engine data (actor snapshot); call when the game loads or the menu closes.
 void Forget();
 
