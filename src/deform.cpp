@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
 
@@ -17,7 +18,7 @@ namespace phys::deform {
 namespace {
 
 // --- Shader table -----------------------------------------------------------------------------
-// Shader pointer -> ellipsoid cap (0: unpatched), written at creation (any thread, rarely) and
+// Shader pointer -> patch::Frame + 1 (0: unpatched), written at creation (any thread, rarely) and
 // read at every SetVertexShader (main thread, thousands per frame) without a lock. Open
 // addressing, never shrinking: a pointer reused by a new shader is overwritten by that shader's
 // creation, so a stale entry cannot outlive its address. When the table is full, new shaders
@@ -149,11 +150,17 @@ void FrameEnd() {
   g_stats.countUploads = g_frameStats.countUploads;
   g_stats.foreignIntegerWrites += g_frameStats.foreignIntegerWrites;
   g_stats.culled = g_frameStats.culled;
+  std::memcpy(g_stats.recordDrawsByFrame, g_frameStats.recordDrawsByFrame, sizeof g_stats.recordDrawsByFrame);
+  std::memset(g_frameStats.recordDrawsByFrame, 0, sizeof g_frameStats.recordDrawsByFrame);
   g_frameStats.originalsBound = g_frameStats.countUploads = g_frameStats.foreignIntegerWrites = 0;
   g_frameStats.culled = 0;
   g_frameStats.patchedDraws = g_frameStats.recordDraws = g_frameStats.uploads = 0;
   g_frameStats.foreignWrites = 0;
 }
+
+// The frame of the stream PatchShader returned last on this thread: creation runs PatchShader,
+// the device, then OnShaderCreated on the same thread.
+thread_local int t_lastFrame = 0;
 
 int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out) {
   patch::Result result = patch::Patch(tokens);
@@ -181,12 +188,17 @@ int PatchShader(const uint32_t* tokens, std::vector<uint32_t>& out) {
     return 0;
   }
   if (!g_patching) return 0;
+  {
+    std::lock_guard guard(g_statsLock);
+    ++g_stats.frames[int(result.frame)];
+  }
+  t_lastFrame = int(result.frame);
   out = std::move(result.tokens);
   return result.ellipsoids;
 }
 
 void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids) {
-  if (!Insert(reinterpret_cast<uintptr_t>(shader), ellipsoids)) {
+  if (!Insert(reinterpret_cast<uintptr_t>(shader), ellipsoids > 0 ? t_lastFrame + 1 : 0)) {
     static bool logged = false;
     if (!logged) PHYS_LOG("deform: shader table full; later shaders may be patched without constants");
     logged = true;
@@ -235,7 +247,10 @@ void BeforeDraw(IDirect3DDevice9* device) {
     record = geometry ? Find(geometry) : nullptr;
   }
   const int count = record ? record->count : 0;
-  if (record) ++g_frameStats.recordDraws;
+  if (record) {
+    ++g_frameStats.recordDraws;
+    ++g_frameStats.recordDrawsByFrame[g_currentCap - 1];
+  }
   // the ellipsoids (only when there are any: with a count of 0 the loop reads none)
   if (count > 0 && !(g_uploaded.floatsKnown && g_uploaded.record == record &&
                      g_uploaded.generation == g_generation)) {
@@ -254,7 +269,8 @@ void BeforeDraw(IDirect3DDevice9* device) {
   // the loop count, whenever it changes
   if (!g_uploaded.loopKnown || g_uploaded.loopCount != count) {
     const patch::LoopConstant loop = patch::Loop(count);
-    if (FAILED(d3d9hook::SetVertexIntegerConstants(device, patch::kLoopConstant, loop.values, 1))) {
+    if (FAILED(d3d9hook::SetVertexIntegerConstants(device, patch::kLoopConstant, loop.values,
+                                                   patch::kLoopConstants))) {
       g_uploaded.loopKnown = false;
       return;
     }
@@ -275,7 +291,7 @@ void OnConstantsSet(uint32_t start, uint32_t count) {
 }
 
 void OnIntegerConstantsSet(uint32_t start, uint32_t count) {
-  if (start <= patch::kLoopConstant && start + count > patch::kLoopConstant) {
+  if (start < patch::kLoopConstant + patch::kLoopConstants && start + count > patch::kLoopConstant) {
     g_uploaded.loopKnown = false;
     ++g_frameStats.foreignIntegerWrites;
   }

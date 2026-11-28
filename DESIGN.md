@@ -1,7 +1,7 @@
 # Design
 
-Status: draft for the owner's review (2026-11-28). Nothing is implemented yet. Decisions
-taken in the questionnaire are in `docs/decisions.md`; open points are at the end.
+Status (2026-11-28): M0 to M5 implemented, plus normal correction. Decisions and the reasons
+for every change since the draft are in `docs/decisions.md`; open points are at the end.
 
 ## 1. What the mod does
 
@@ -120,8 +120,23 @@ shader's original is kept and can be bound instead (menu: "Original shaders").
 mesh gets only the ellipsoids that overlap one of its skin bones' vertex bounds (from the skin
 data); the rest of the frame's skinned draws run zero iterations.
 
-Normals are not corrected in v1; if lighting on displaced regions looks wrong, the same
-falloff gradient can rotate them later.
+**Normals, tangents and binormals are corrected** for the same field, so lighting follows the
+new shape (owner: inflate looked wrong without it). Per ellipsoid, with `x = D + a (v − C)` and
+`∇w = −2 f (w / t) Mᵀu`, the normal takes the inverse transpose of the field's Jacobian, exact
+for one ellipsoid by Sherman-Morrison: `n −= ∇w (x·n) / (1 + a w + x·∇w)`, applied ellipsoid
+after ellipsoid to the running normal (overlaps: about 0.5° mean, 95% within 3.5°, measured
+against a finite-difference reference). The tangent is carried by the Jacobian
+(`t += t a w + x (∇w·t)`); after the loop, the normal is normalized and the tangent and
+binormal are re-orthogonalized to it, in a second loop on `i1 = (count > 0)` so a draw without
+ellipsoids still runs none of our code. A shader gets the most of this its inputs, registers
+and slots allow (position only, normal, orthogonalized tangents, carried tangent frame).
+Copies of the inputs go into the game's own temporaries when their straight-line lifetimes
+allow (first written after the input's last read), scratch into the game's temporaries
+(empty while our code runs). Measured: every lit deformed draw gets the full tangent frame.
+
+**Inflate folds the surface beyond a limit:** radially `r → r (1 + a w(r))` stops increasing
+for `a` above about 1 at falloff 1.5 (0.5 at falloff 1), and part of the surface turns inside
+out. Open point for the owner (§10).
 
 ### Per-draw constants
 
@@ -327,5 +342,7 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
 
 ## 10. Open points
 
+2. **Inflate beyond the fold limit** (see §5): limit the slider per falloff, warn in the menu,
+   or change the inflate profile. The owner decides.
 1. **Windows:** DXVK accepts more than native D3D9 validation. The patcher follows the
    bytecode specification strictly; the owner checks on Windows when convenient.

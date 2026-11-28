@@ -1,32 +1,35 @@
 // Vertex-shader patch for the GPU deformation (DESIGN.md §5). Platform independent, tested
 // natively on synthetic bytecode (tests/patch_test.cpp, with a small interpreter).
 //
-// A skinned vs_2_0 / vs_3_0 shader reads its bind-pose position from the POSITION0 input. The
-// patch copies that input into a free temporary right after the declarations, displaces it by
-// each ellipsoid in a static loop, and redirects every later read of the input to the
-// temporary, so skinning, projection and every other use of the position see the displaced
-// one. The loop count is the integer constant i0 = (count, 0, kRegistersPerEllipsoid, 0), set
-// per draw, so a draw without ellipsoids runs no iteration. Ellipsoid k's registers start at
-// kFirstEllipsoid + kRegistersPerEllipsoid * k, read as c[aL + kFirstEllipsoid + n]:
+// A skinned vs_2_0 / vs_3_0 shader reads its bind-pose position (and, when lit, its normal,
+// tangent and binormal) from inputs. The patch copies them into new temporaries right after
+// the declarations, displaces the position by each ellipsoid in a static loop, corrects the
+// normal for the same field, and redirects every later read of those inputs to the
+// temporaries, so the rest of the shader (skinning, lighting, projection) sees the deformed
+// surface. The loop count is the integer constant i0 = (count, 0, kRegistersPerEllipsoid),
+// set per draw; i1 = (count > 0, 0, 0) runs the normalization once, so a draw without
+// ellipsoids runs no code of ours and is exactly the unpatched shader.
 //
-//   mov p, v                  the position, displaced below
-//   loop aL, i0
-//     dp4 u.x, v, c[aL+129]   3 rows of the unit-ellipsoid map (mesh space -> unit ball),
-//     dp4 u.y, v, c[aL+130]   taken at the bind position v (so overlapping ellipsoids add up
-//     dp4 u.z, v, c[aL+131]   independently of their order; v.w is 1)
-//     dp3 t.x, u, u           |u|²
-//     add t.x, c128.y, -t.x   1 - |u|²
-//     max t.x, t.x, c128.x    clamped at 0 (outside the ellipsoid)
-//     pow t.x, t.x, c[aL+132].w      ^ falloff exponent
-//     mad p.xyz, c[aL+132], t.x, p   p += D * w   (D: strength * displacement in mesh space)
-//     add u.xyz, v, -c[aL+133]       v - centre (mesh space)
-//     mul t.y, t.x, c[aL+133].w      w * inflate (signed: > 0 inflates, < 0 deflates)
-//     mad p.xyz, u, t.y, p           p += (v - centre) * inflate * w
-//   endloop
+// Per ellipsoid (registers c[aL + 129..133]: 3 map rows, D = displacement + falloff exponent,
+// C = centre + inflate amount), with v the bind position and u its unit-ellipsoid coordinates:
+//   w   = max(1 - |u|², 0) ^ f                        falloff weight
+//   p  += D w + (v - C) a w                           movement + inflate (a: signed amount)
+// and for the normal (the inverse transpose of the field's Jacobian; exact for one ellipsoid
+// by Sherman-Morrison; overlapping ones are applied one after the other to the running normal,
+// which approximates their sum: tests/patch_test.cpp measures 0.5° mean, 95% within 3.5°):
+//   ∇w  = -2 f (w / t) Mᵀu                            t = 1 - |u|², M the map's linear part
+//   x   = D + a (v - C)
+//   n  -= ∇w (x·n) / (1 + a w + x·∇w)
+//   t  += t a w + x (∇w·t)                            the tangent: J t
+// then the normal is normalized, the tangent and binormal re-orthogonalized (Gram-Schmidt).
+// Scratch registers are the game's own when it has them: our code runs before any of the
+// game's instructions, so they hold nothing yet. A copy (position, normal, tangent, binormal)
+// also goes into a game temporary when that one is first written only after the game's last
+// read of the input (straight-line code: lifetimes are plain); otherwise into a new one.
 //
-// c128 is the shader's own `def c128, 0, 1, 0, 0`, so it is never uploaded. Each instruction
-// reads at most one constant register and no _sat modifier is used (the strict vs_2_0 rules).
-// With a loop count of 0 the output equals the unpatched shader's exactly.
+// c128 is the shader's own `def c128, 0, 1, eps, -2`. Each instruction reads at most one
+// constant register and one input register, and no _sat modifier is used (the strict vs_2_0
+// rules). A shader that cannot fit the normal correction gets the position-only patch.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -47,19 +50,21 @@ inline constexpr uint32_t kConstantRegisters = 256;    // vs_2_0 / vs_3_0 float 
 // every register up to c255: (256 - 129) / 5 = 25 ellipsoids per draw
 inline constexpr int kMaxEllipsoids =
     int((kConstantRegisters - kFirstEllipsoid) / kRegistersPerEllipsoid);
-// The loop's integer constant (no game vertex shader uses integer constants, M1 census): x the
-// count, y aL's start, z its step.
+// The loops' integer constants (no game vertex shader uses integer constants, M1 census):
+// i0 = (count, aL start 0, step), i1 = (count > 0, 0, 0) for the normalization.
 inline constexpr uint32_t kLoopConstant = 0;
+inline constexpr uint32_t kLoopConstants = 2;
+// Clamp for 1 - |u|² in the weight's derivative and for the Jacobian's denominator (a surface
+// folding over itself): keeps both finite.
+inline constexpr float kEpsilon = 1.0f / 64;
 
 // Shader model limits (D3D9 reference, "Vertex shader differences"): temporaries and
 // instruction slots. vs_2_x may have more of both; the vs_2_0 minimum is assumed.
 inline constexpr int kTemps20 = 12, kTemps30 = 32;
 inline constexpr uint32_t kSlots20 = 256, kSlots30 = 512;
 
-inline constexpr int kTempsNeeded = 3;            // position, u, t
-// mov 1, loop 3, endloop 2, and the body once: dp4 ×3, dp3, add, max, pow (3), mad, add, mul,
-// mad (13); a static loop takes its slots once, whatever the count
-inline constexpr uint32_t kSlotsPatch = 1 + 3 + 2 + 13;
+// Scratch temporaries the patch needs while it runs (the game's own when it has them).
+inline constexpr int kScratchTemps = 3;
 
 enum class Outcome : uint8_t {
   kPatched,
@@ -71,8 +76,17 @@ enum class Outcome : uint8_t {
   kTemps,          // fewer than kTempsNeeded free temporaries
   kSlots,          // no room for the patch
   kConstants,      // already uses c128 or above
-  kIntegers,       // already uses integer constants (the loop needs i0)
+  kIntegers,       // already uses integer constants (the loops need i0, i1)
 };
+
+// How much of the surface frame the patch corrects (the most the shader's inputs, temporaries
+// and slots allow).
+//   kPosition            position only (no normal input, or no room)
+//   kNormal              + the normal (the shader has no tangents, or no room for them)
+//   kOrthogonalTangents  + tangent and binormal re-orthogonalized to the new normal
+//   kTangentFrame        + the tangent carried by the field (J t), the binormal orthogonalized
+enum class Frame : uint8_t { kPosition, kNormal, kOrthogonalTangents, kTangentFrame };
+const char* Describe(Frame frame);
 inline constexpr int kOutcomes = 10;
 const char* Describe(Outcome outcome);
 
@@ -80,16 +94,18 @@ struct Result {
   Outcome outcome = Outcome::kUnparsed;
   int ellipsoids = 0;              // kMaxEllipsoids when patched, else 0
   std::vector<uint32_t> tokens;    // the patched stream, end token included
+  Frame frame = Frame::kPosition;
   uint32_t positionInput = 0;      // v# of POSITION0
-  uint32_t firstTemp = 0;          // r# of the displaced position; u and t follow
+  uint32_t firstTemp = 0;          // r# of the displaced position
+  int newTemps = 0;                // temporaries added beyond the game's own
 };
 
 // Patches a token stream (ending with the end token).
 Result Patch(const uint32_t* tokens);
 
-// The loop constant i0 for `count` ellipsoids.
+// The loop constants i0, i1 for `count` ellipsoids.
 struct LoopConstant {
-  int values[4] = {};
+  int values[4 * kLoopConstants] = {};
 };
 LoopConstant Loop(int count);
 

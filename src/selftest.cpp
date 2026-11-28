@@ -224,6 +224,10 @@ void StartCommand(const std::string& line) {
     std::string temps;
     for (int i = 0; i <= 12; ++i)
       if (d.freeTemps[i]) temps += " " + std::to_string(i) + ":" + std::to_string(d.freeTemps[i]);
+    PHYS_LOG("selftest: deform frames: position %d, normal %d, orthogonal tangents %d, tangent frame %d; "
+             "last frame's draws with ellipsoids by frame: %u, %u, %u, %u",
+             d.frames[0], d.frames[1], d.frames[2], d.frames[3], d.recordDrawsByFrame[0],
+             d.recordDrawsByFrame[1], d.recordDrawsByFrame[2], d.recordDrawsByFrame[3]);
     PHYS_LOG("selftest: deform skinned inputs: normal %d, tangent %d, binormal %d; free temps "
              "(count:shaders)%s; fewest free slots %d",
              d.withNormal, d.withTangent, d.withBinormal, temps.c_str(), d.fewestFreeSlots);

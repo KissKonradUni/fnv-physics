@@ -308,6 +308,10 @@ void StatusTab(const Status& status) {
   ImGui::SameLine();
   ImGui::TextColored(kTextDim, "%d skinned shaders patched (up to %d ellipsoids per draw), %d skipped, %d refused",
                      patched, stats.highestCap, skipped, stats.refused);
+  ImGui::TextColored(kTextDim, "Surface frame");
+  ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
+  ImGui::Text("%d with tangents carried, %d orthogonalized, %d normal only, %d position only",
+              stats.frames[3], stats.frames[2], stats.frames[1], stats.frames[0]);
   ImGui::TextColored(kTextDim, "Last frame");
   ImGui::SameLine(ImGui::GetFontSize() * 12.0f);
   ImGui::Text("%u patched draws, %u deformed, %u uploads, %u ellipsoids culled", stats.patchedDraws,

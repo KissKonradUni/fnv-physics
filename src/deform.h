@@ -49,12 +49,14 @@ struct Stats {
   int withNormal = 0, withTangent = 0, withBinormal = 0;
   int freeTemps[13] = {};
   int fewestFreeSlots = -1;
+  int frames[4] = {};  // patched shaders by patch::Frame (how much of the surface frame)
   // the last complete frame
   uint32_t patchedDraws = 0, recordDraws = 0, uploads = 0, countUploads = 0;
   uint32_t records = 0, ellipsoids = 0;
   uint32_t culled = 0;          // ellipsoids left out of meshes they cannot reach
+  uint32_t recordDrawsByFrame[4] = {};  // draws with ellipsoids, by the shader's patch::Frame
   uint32_t originalsBound = 0;  // SetVertexShader calls given the unpatched original
-  // since start: writes by anyone else into our float range (c128+) or the loop's i0, and the
+  // since start: writes by anyone else into our float range (c128+) or the loops' i0, i1, and the
   // highest float register anyone else wrote (the c128 window is only safe while it stays below)
   uint32_t foreignWrites = 0, foreignIntegerWrites = 0;
   int highestForeignRegister = -1;

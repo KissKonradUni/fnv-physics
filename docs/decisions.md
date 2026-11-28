@@ -387,3 +387,26 @@ docs/shader-census.md has the numbers.
 - Measured for normal correction (deform self-test): of 129 skinned shaders 93 read NORMAL0,
   75 also TANGENT0 and BINORMAL0 (the rest are shadow/depth variants); 44 leave only 3
   temporaries free; the fewest free instruction slots is 65.
+
+## 2026-11-28 — Normal correction
+
+- **Exact for one ellipsoid, sequential for overlaps:** the normal takes the inverse transpose
+  of the field's Jacobian by Sherman-Morrison (`n −= ∇w (x·n)/(1 + a w + x·∇w)`); the
+  first-order form `n − Jᵀ-part` was rejected: for inflate its error is large (x·∇w is about
+  −a). Overlapping ellipsoids are applied one after the other to the running normal (measured
+  slightly better than summing against the original). Carrying the full 3×3 Jacobian through
+  the loop would be exact for overlaps too but costs about 78 slots (the tightest shader has
+  65 free) and 3 more registers; rejected for a 0.5° mean error.
+- **The tangent is carried by J** (Gram-Schmidt alone was 20° off where the field shears in
+  the surface's plane); the binormal is re-orthogonalized to the normal and the tangent.
+- **A second loop on i1 = (count > 0)** normalizes, so a draw without ellipsoids runs none of
+  our code and stays bit-identical (native test).
+- **Registers:** scratch in the game's own temporaries (empty while our prologue runs); the
+  copies of the inputs in game temporaries first written after the input's last read (the
+  shaders are straight-line), else in new ones. Without that, 32 normal-mapped shaders had
+  only the normal corrected; with it every lit deformed draw gets the full frame (87 of them
+  on the Strip; the 52 others are shadow and depth passes, position only).
+- **Inflate folds:** the radial map `r(1 + a w(r))` is not monotonic for `a` above about 1 at
+  falloff 1.5 (0.5 at falloff 1): part of the surface turns inside out. This is a likely cause
+  of the "weird" look the owner saw, and the new ±5 range makes it more likely. Open point.
+- Each instruction reads at most one input register too (vs_2_0's input read port).
