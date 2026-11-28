@@ -342,7 +342,7 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
 
 ## 10. Open points
 
-2. **Inflate beyond the fold limit** (see §5): limit the slider per falloff, warn in the menu,
-   or change the inflate profile. The owner decides.
 1. **Windows:** DXVK accepts more than native D3D9 validation. The patcher follows the
    bytecode specification strictly; the owner checks on Windows when convenient.
+2. **Inflate beyond the fold limit** (see §5): limit the slider per falloff, warn in the menu,
+   or change the inflate profile. The owner decides.
