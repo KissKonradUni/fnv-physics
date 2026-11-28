@@ -28,6 +28,7 @@ test: $(NATIVE)/Makefile
 	$(MAKE) -C $(NATIVE) -j$(JOBS) --no-print-directory
 	$(NATIVE)/sm3_test
 	$(NATIVE)/patch_test
+	$(NATIVE)/config_test
 	mkdir -p $(NATIVE)/plots && $(NATIVE)/physics_test $(NATIVE)/plots
 	bash tests/saveguard_test.sh
 

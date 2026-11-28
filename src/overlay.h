@@ -26,6 +26,9 @@ bool IsOpen();
 // What Home does, for the self-test (reopening from Watch restores an interactive mode).
 void ToggleForTest();
 InputMode Mode();
+// The interactive mode Home opens the menu in (config file).
+InputMode ReopenMode();
+void SetReopenMode(InputMode mode);
 // kMessage_ExitGame: give everything back.
 void Stop();
 

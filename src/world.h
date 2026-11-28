@@ -59,6 +59,11 @@ struct Settings {
   float timeScale = 1;       // multiplies the game's frame time
 };
 
+// The default human skeleton: what NPC base forms without a skeleton path use (M1 census).
+inline constexpr char kDefaultSkeleton[] = "characters\\_male\\skeleton.nif";
+// The built-in profile for the installed skeleton (src/profile_defaults.cpp).
+Profile DefaultProfile();
+
 Profile& ActiveProfile();
 Settings& ActiveSettings();
 // Call after changing the profile's structure (adding or removing groups or regions).

@@ -34,6 +34,8 @@
 //                       fail unless shots a and b of this run differ in at most that many
 //                       pixels, by at most delta per channel
 //   diffshot <a> <b> <pixels>  fail unless more than that many pixels differ
+//   config              save the config into the capture folder, change a setting, check the
+//                       unsaved marker, revert, check it is back
 //   frametime <ms>      log present-to-present times over that window (mean, median, p99)
 //   quit                leave the game (console `qqq`)
 // Every command has a deadline; a failure writes the result and quits.

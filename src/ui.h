@@ -22,6 +22,7 @@ bool Draw(overlay::InputMode& mode, const Status& status);
 
 // The user's UI scale (slider in the Status tab), multiplied with the display scale.
 float UserScale();
+void SetUserScale(float scale);
 
 // The Physics tab and the in-world debug view (src/ui_physics.cpp).
 void PhysicsTab();

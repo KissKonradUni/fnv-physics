@@ -290,3 +290,23 @@ docs/shader-census.md has the numbers.
   is now taken at the frame's first BeginScene.
 - **Dancers:** the Live list shows each region's offset and its target's acceleration, so an
   animation that drives (or fails to drive) a region can be seen in play.
+
+## 2026-11-28 — M5 config file
+
+- **`<plugin folder>\fnv_physics.json`**, JSON through reflect-cpp (`src/config.*`, native round
+  trip in tests/config_test.cpp). The file mirrors the live structs: field names in snake_case
+  (`CamelCaseToSnakeCase`), vectors as `[x, y, z]`, the sex filter as a word, and missing
+  fields keep their defaults (`DefaultIfMissing`), so older files still load. It holds the
+  simulation settings, the menu's scale and opening mode, and a list of profiles (the one for
+  the installed skeleton is used today). This differs from the draft in DESIGN.md §8 in shape
+  only (the draft predates the region/group structs).
+- **Saving is explicit:** Save, Revert and Defaults (with a confirmation) in the menu header,
+  with an "unsaved changes" marker (checked four times a second at 60 fps, as it serializes
+  everything). The owner did not know whether anything auto-saved; now the header says so.
+  No file means the built-in defaults; a broken file is logged, shown in red and left alone.
+- **Nothing is shipped:** with no file the built-in defaults (the owner's tuning) apply; the
+  first Save creates it in the game's plugin folder, and modlink keeps the game-written copy
+  in its overwrite tree.
+- **Self-test runs read and write the config in their capture folder**, never the owner's;
+  `config` checks save, the unsaved marker and revert in game.
+- The built-in profile moved to `src/profile_defaults.cpp` (platform independent) for the test.

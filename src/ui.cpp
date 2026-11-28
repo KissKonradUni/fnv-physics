@@ -2,10 +2,12 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdio>
 
 #include "src/actors.h"
 #include "src/deform.h"
+#include "src/store.h"
 #include "src/world.h"
 
 namespace phys::ui {
@@ -26,8 +28,13 @@ constexpr ImVec4 kBad{0.90f, 0.38f, 0.32f, 1.00f};
 actors::Snapshot g_snapshot;
 int g_snapshotAge = kSnapshotFrames;
 uint32_t g_selected = 0;  // refId of the selected actor
-float g_userScale = 1.0f;  // session only until the config file exists (M5)
 constexpr float kMinUserScale = 0.6f, kMaxUserScale = 2.0f;
+float g_userScale = 1.0f;     // saved in the config file
+float g_pendingScale = 1.0f;  // the slider while dragging (applied on release)
+constexpr int kDirtyCheckFrames = 15;  // the unsaved marker serializes everything: not every frame
+int g_dirtyAge = kDirtyCheckFrames;
+bool g_dirty = false;
+bool g_confirmReset = false;
 
 ImVec4 Mix(const ImVec4& a, const ImVec4& b, float t) {
   return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
@@ -57,6 +64,50 @@ bool ModeButton(const char* label, bool active, const char* tooltip) {
   return clicked;
 }
 
+// Save / Revert / Defaults with an unsaved-changes marker. Nothing is saved automatically.
+void ConfigBar() {
+  if (++g_dirtyAge >= kDirtyCheckFrames) {
+    g_dirty = store::Dirty();
+    g_dirtyAge = 0;
+  }
+  ImGui::TextColored(kTextDim, "Config");
+  ImGui::SameLine();
+  if (ImGui::Button("Save")) {
+    store::Save();
+    g_dirtyAge = kDirtyCheckFrames;
+  }
+  ImGui::SetItemTooltip("Writes %s", store::Path().c_str());
+  ImGui::SameLine();
+  if (ImGui::Button("Revert")) {
+    store::Revert();
+    g_pendingScale = g_userScale;
+    g_dirtyAge = kDirtyCheckFrames;
+  }
+  ImGui::SetItemTooltip(store::FileExists() ? "Back to the saved file."
+                                            : "No file yet: back to the built-in defaults.");
+  ImGui::SameLine();
+  if (!g_confirmReset) {
+    if (ImGui::Button("Defaults")) g_confirmReset = true;
+    ImGui::SetItemTooltip("The built-in defaults (not saved until you press Save).");
+  } else {
+    if (ImGui::Button("Really reset?")) {
+      store::ResetToDefaults();
+      g_pendingScale = g_userScale;
+      g_confirmReset = false;
+      g_dirtyAge = kDirtyCheckFrames;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep")) g_confirmReset = false;
+  }
+  ImGui::SameLine();
+  if (!store::LastError().empty())
+    ImGui::TextColored(kBad, "  %s", store::LastError().c_str());
+  else if (g_dirty)
+    ImGui::TextColored(kAccent, "  unsaved changes");
+  else
+    ImGui::TextColored(kTextDim, store::FileExists() ? "  saved" : "  defaults (no file yet)");
+}
+
 void Header(overlay::InputMode& mode) {
   ImGui::TextColored(kTextDim, "Input");
   ImGui::SameLine();
@@ -77,6 +128,7 @@ void Header(overlay::InputMode& mode) {
   ImGui::TextColored(kTextDim, mode == overlay::InputMode::kWatch
                                     ? "   Home closes; reopening makes it interactive"
                                     : "   Home closes");
+  ConfigBar();
   ImGui::Separator();
 }
 
@@ -192,11 +244,10 @@ void StatusTab(const Status& status) {
   ImGui::SeparatorText("Menu");
   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
   // applied on release: the style is rebuilt for a new scale, not while dragging
-  static float pending = g_userScale;
-  ImGui::SliderFloat("UI scale", &pending, kMinUserScale, kMaxUserScale, "%.2f");
-  if (ImGui::IsItemDeactivatedAfterEdit()) g_userScale = pending;
+  ImGui::SliderFloat("UI scale", &g_pendingScale, kMinUserScale, kMaxUserScale, "%.2f");
+  if (ImGui::IsItemDeactivatedAfterEdit()) g_userScale = g_pendingScale;
   ImGui::SameLine();
-  if (ImGui::SmallButton("Reset")) pending = g_userScale = 1.0f;
+  if (ImGui::SmallButton("Reset")) g_pendingScale = g_userScale = 1.0f;
   ImGui::SeparatorText("Deformation");
   deform::Settings& settings = deform::ActiveSettings();
   ImGui::Checkbox("Deform meshes", &settings.upload);
@@ -314,6 +365,10 @@ bool Draw(overlay::InputMode& mode, const Status& status) {
 }
 
 float UserScale() { return g_userScale; }
+
+void SetUserScale(float scale) {
+  g_userScale = g_pendingScale = std::clamp(scale, kMinUserScale, kMaxUserScale);
+}
 
 void Forget() {
   g_snapshot = {};

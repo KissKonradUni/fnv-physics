@@ -24,6 +24,7 @@
 #include "src/report.h"
 #include "src/scene.h"
 #include "src/screenshot.h"
+#include "src/store.h"
 #include "src/ui.h"
 #include "src/world.h"
 
@@ -287,6 +288,20 @@ void StartCommand(const std::string& line) {
   } else if (verb == "originals") {
     deform::ActiveSettings().originals = arg == "on";
     Done();
+  } else if (verb == "config") {
+    // round trip through the file in the capture folder: save, change, dirty, revert, clean
+    world::Settings& settings = world::ActiveSettings();
+    const float saved = settings.timeScale;
+    if (!store::Save()) return Fail("save: " + store::LastError());
+    if (store::Dirty()) return Fail("dirty right after saving");
+    settings.timeScale = saved * 0.5f + 0.25f;
+    if (!store::Dirty()) return Fail("a changed setting is not dirty");
+    if (!store::Revert()) return Fail("revert: " + store::LastError());
+    if (settings.timeScale != saved || store::Dirty()) return Fail("revert did not restore the setting");
+    std::string text;
+    ReadFile(store::Path(), text);
+    PHYS_LOG("selftest: config %s, %zu bytes", store::Path().c_str(), text.size());
+    Done(store::Path());
   } else if (verb == "upload") {
     deform::ActiveSettings().upload = arg != "off";
     Done();

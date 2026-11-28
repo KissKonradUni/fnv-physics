@@ -20,4 +20,6 @@ expectmode walk
 menu off
 wait 300
 shot menu_closed
+# M5: the config round trip (in the capture folder, never the owner's file)
+config
 quit

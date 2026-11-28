@@ -1,6 +1,8 @@
 // fnv_physics: xNVSE plugin entry points and the message dispatcher (DESIGN.md §3).
 #include <windows.h>
 
+#include <string>
+
 #include "src/census.h"
 #include "src/d3d9_hooks.h"
 #include "src/deform.h"
@@ -9,6 +11,7 @@
 #include "src/nvse_api.h"
 #include "src/overlay.h"
 #include "src/selftest.h"
+#include "src/store.h"
 #include "src/world.h"
 
 namespace {
@@ -41,6 +44,14 @@ void BeforeDraw(IDirect3DDevice9* device, uint32_t primitives) {
 void AfterReset(bool succeeded) {
   phys::deform::AfterReset();
   phys::overlay::AfterReset(succeeded);
+}
+
+std::string PluginFolder() {
+  char path[MAX_PATH] = {};
+  GetModuleFileNameA(g_module, path, sizeof path);
+  std::string folder = path;
+  const size_t slash = folder.find_last_of('\\');
+  return slash == std::string::npos ? "." : folder.substr(0, slash);
 }
 
 void OnShaderLoaderMessage(NVSEMessagingInterface::Message* message) {
@@ -121,6 +132,9 @@ __declspec(dllexport) bool NVSEPlugin_Load(const NVSEInterface* nvse) {
   messaging->RegisterListener(nvse->GetPluginHandle(), kShaderLoaderName, OnShaderLoaderMessage);
   PHYS_LOG("load: shader patching %s", phys::deform::PatchingEnabled() ? "on" : "off (FNV_PHYSICS_PATCH=0)");
   g_selftest = phys::selftest::Start(console);
+  // the config next to the plugin; self-test runs use their capture folder instead, so they
+  // never read or write the owner's file
+  phys::store::Load(g_selftest ? std::string(phys::LogDir()) : PluginFolder());
   // Before the renderer starts: device creation must be seen to patch every shader (M1).
   phys::d3d9hook::Listener listener;
   listener.patchShader = &phys::deform::PatchShader;

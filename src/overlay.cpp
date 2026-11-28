@@ -359,6 +359,14 @@ void ToggleForTest() {
 
 InputMode Mode() { return g_mode; }
 
+InputMode ReopenMode() { return g_lastInteractive; }
+
+void SetReopenMode(InputMode mode) {
+  if (mode == InputMode::kWatch) return;
+  g_lastInteractive = mode;
+  if (!g_open) g_mode = mode;
+}
+
 void Stop() {
   g_open = false;
   g_visible = false;

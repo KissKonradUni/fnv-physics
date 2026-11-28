@@ -41,6 +41,7 @@ target_compile_options(imgui PRIVATE /W0 /EHsc)
 add_library(fnv_physics SHARED
   src/actors.cpp
   src/census.cpp
+  src/config.cpp
   src/d3d9_hooks.cpp
   src/deform.cpp
   src/d3d9_slots_check.c
@@ -51,19 +52,21 @@ add_library(fnv_physics SHARED
   src/overlay.cpp
   src/patch.cpp
   src/paths.cpp
+  src/profile_defaults.cpp
   src/report.cpp
   src/scene.cpp
   src/screenshot.cpp
   src/selftest.cpp
   src/sm3.cpp
   src/softbody.cpp
+  src/store.cpp
   src/ui.cpp
   src/ui_physics.cpp
   src/world.cpp)
 target_include_directories(fnv_physics PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_options(fnv_physics PRIVATE /W4 /Oy- -Wno-unused-parameter
   $<$<COMPILE_LANGUAGE:CXX>:/EHsc /GR- /Zc:inline>)
-target_link_libraries(fnv_physics PRIVATE imgui kernel32 user32 d3d9 dinput8 dxguid)
+target_link_libraries(fnv_physics PRIVATE imgui reflectcpp kernel32 user32 d3d9 dinput8 dxguid)
 set_target_properties(fnv_physics PROPERTIES PREFIX "" OUTPUT_NAME "fnv_physics")
 
 # --- checks -------------------------------------------------------------------------------
