@@ -227,3 +227,8 @@ docs/shader-census.md has the numbers.
   `UpperArm`, `Forearm`, `ForeTwist`, `Hand`, `Finger`) means worn on the arm. Checked again
   whenever the parent changes. Measured: Veronica's holstered power fist sits on
   `Bip01 R ForeTwist`; rifles and shotguns on `Bip01 Spine2`.
+- **Side-holstered melee weapons spun (owner).** The swing goes on top of the local rotation the
+  game sets each frame, which it does for rifles on the back. When the local rotation still
+  holds our previous write bit for bit, the game did not set it again, and the swing now goes
+  on the remembered rest instead of on our own write (which compounded every frame). The
+  physics self-test logs which case each holstered weapon is in.

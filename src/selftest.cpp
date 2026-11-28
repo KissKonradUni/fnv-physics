@@ -188,8 +188,9 @@ void StartCommand(const std::string& line) {
                  actor.name.c_str(), def.bone.c_str(), o.x, o.y, o.z, region.lastStep.substeps);
       }
       if (actor.weapon.swinging)
-        PHYS_LOG("selftest: physics %08X weapon swing %.2f deg", actor.refId,
-                 actor.weapon.angleDegrees);
+        PHYS_LOG("selftest: physics %08X weapon swing %.2f deg, game resets rest %d, kept "
+                 "%u frames", actor.refId, actor.weapon.angleDegrees,
+                 int(actor.weapon.gameResets), actor.weapon.keptFrames);
       if (!actor.weapon.label.empty())
         PHYS_LOG("selftest: physics %08X weapon %s, holster %s%s", actor.refId,
                  actor.weapon.label.c_str(), actor.weapon.holsterName.c_str(),

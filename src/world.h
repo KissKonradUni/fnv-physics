@@ -88,6 +88,11 @@ struct WeaponState {
   Mat3 restRotation;             // the local rotation the game gives the model this frame
   Mat3 swing;                    // simulated at the main loop, applied after the game's update
   Mat3 written;                  // the local rotation written this frame
+  // Whether the game set the model's local rotation again since our last write. It does for
+  // rifles on the back; when it does not, our write is still there and the swing must go on
+  // the remembered rest, or it adds up every frame and the weapon spins (owner, side holsters).
+  bool gameResets = false;
+  uint32_t keptFrames = 0;       // frames our previous write was still in place (diagnostics)
   bool swinging = false;
   float angleDegrees = 0;
   Vec3 pivotWorld, tipWorld;

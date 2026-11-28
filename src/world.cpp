@@ -184,6 +184,8 @@ void UpdateWeapon(ActorState& actor, float seconds) {
     weapon.node = node;
     scene::Hold(node);
     weapon.restRotation = scene::Get<Mat3>(node + engine::av::kLocalRotate);
+    weapon.written = weapon.restRotation;
+    weapon.keptFrames = 0;
   }
 
   // Pendulum: the tip of the weapon swings about the model's origin, in the bone's frame.
@@ -390,8 +392,14 @@ void AfterGameUpdate() {
   for (ActorState& actor : g_actors) {
     WeaponState& weapon = actor.weapon;
     if (!weapon.swinging || !weapon.node) continue;
-    // the game has just re-applied the model's local rotation: that is this frame's rest
-    weapon.restRotation = scene::Get<Mat3>(weapon.node + engine::av::kLocalRotate);
+    // If the game has re-applied the model's local rotation, that is this frame's rest. If our
+    // previous write is still there bit for bit, it did not: keep the remembered rest.
+    const Mat3 current = scene::Get<Mat3>(weapon.node + engine::av::kLocalRotate);
+    weapon.gameResets = std::memcmp(&current, &weapon.written, sizeof current) != 0;
+    if (weapon.gameResets)
+      weapon.restRotation = current;
+    else
+      ++weapon.keptFrames;
     weapon.written = weapon.swing * weapon.restRotation;
     scene::SafeWrite(weapon.node + engine::av::kLocalRotate, &weapon.written, sizeof weapon.written);
     scene::PropagateWorld(weapon.node);
