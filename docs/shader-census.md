@@ -13,14 +13,24 @@ draws traced over 120 frames. Raw output: `shaders.tsv`, `draws.tsv`, `actors.tx
 - **Constants:** the highest register read directly by a skinned shader is `c110`; bone
   palettes are read relatively from bases c14, c18, c43, c44, c52 or c64 (at most 18 bones,
   3 registers each, so up to about c118). Non-skinned shaders read at most `c45`.
-  **The patch uses c200 and up.**
-- **Instruction slots** (vs_2_0: 256), room for ellipsoids at 12 slots each:
+  The M1 plan was c200 and up; the loop patch (M4) uses **c128 and up** (DESIGN.md §5).
+- **Instruction slots, M1** (vs_2_0: 256): before the loop form, each ellipsoid cost 12
+  slots and each shader got its own cap. Superseded by the loop below.
 
-  | room (ellipsoids) | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 |
-  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | shaders | 3 | 3 | 3 | 7 | 7 | 15 | 10 | 11 | 9 | 2 | 7 | 7 | 10 | 35 |
+## The loop patch (re-measured 2026-11-29)
 
-  Each shader gets its own cap, `min(room, 8)`; no loop form is needed.
+The census now runs the patcher on every stream the game creates and reports its outcome
+(`shaders.tsv`: `patch`, `frame`, `new_temps`, `slots_after`, `slots_left`, `device`). Same
+save and script as above.
+
+- **All 129 skinned shaders are patched, and the device took all 129.** Up to 25 ellipsoids
+  per draw in every one (c129 to c253, loop count in i0).
+- **Frame corrected:** 72 the full tangent frame, 3 orthogonal tangents, 18 the normal,
+  36 position only (no normal input, as in shadow and depth passes, or no room for more).
+- **Slots left after the patch:** fewest 2, median 98, most 209 (of 256). The patch's slot
+  cost does not grow with the ellipsoid count, so this is the whole budget.
+- **Temporaries added** beyond the game's own: none for 20 shaders, 1 for 60, 2 for 16,
+  3 for 24, 4 for 5, 5 for 4; all within vs_2_0's 12.
 
 ## Draws (120 frames)
 

@@ -86,6 +86,7 @@ enum class Outcome : uint8_t {
 //   kOrthogonalTangents  + tangent and binormal re-orthogonalized to the new normal
 //   kTangentFrame        + the tangent carried by the field (J t), the binormal orthogonalized
 enum class Frame : uint8_t { kPosition, kNormal, kOrthogonalTangents, kTangentFrame };
+inline constexpr int kFrames = 4;
 const char* Describe(Frame frame);
 inline constexpr int kOutcomes = 10;
 const char* Describe(Outcome outcome);

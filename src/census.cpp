@@ -12,24 +12,27 @@
 
 #include "src/engine.h"
 #include "src/log.h"
+#include "src/patch.h"
 #include "src/scene.h"
 #include "src/sm3.h"
 
 namespace phys::census {
 namespace {
 
-// Limits the patch must respect (D3D9 shader model reference).
-constexpr int kTempRegisters20 = 12;   // vs_2_0 temporaries
-constexpr int kTempRegisters30 = 32;   // vs_3_0 temporaries
-constexpr uint32_t kSlots20 = 256;     // vs_2_0 instruction slots
-constexpr uint32_t kSlots30 = 512;     // vs_3_0 minimum instruction slots
-constexpr int kPatchTemps = 3;         // temporaries the patch needs (DESIGN.md §5)
-constexpr uint32_t kSlotsPerEllipsoid = 12;
-constexpr uint32_t kSlotsFixed = 2;    // mov of the position into a temporary, slack
+// What the patcher makes of a shader (DESIGN.md §5): the census runs it again on the game's
+// stream, so the report shows the real outcome, frame and slot use of the loop patch.
+struct PatchRecord {
+  patch::Outcome outcome = patch::Outcome::kUnparsed;
+  patch::Frame frame = patch::Frame::kPosition;
+  int newTemps = 0;
+  uint32_t slotsAfter = 0;  // instruction slots of the patched stream
+  bool device = false;      // the device took the patched stream (the hook's report)
+};
 
 struct ShaderRecord {
   uint64_t hash = 0;
   sm3::Info info;
+  PatchRecord patch;
   uint64_t sets = 0, draws = 0;
 };
 
@@ -84,10 +87,17 @@ GeometryRecord Describe(uintptr_t geometry) {
 
 }  // namespace
 
-void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int) {
+void OnShaderCreated(IDirect3DVertexShader9* shader, const uint32_t* tokens, int ellipsoids) {
   ShaderRecord record;
   record.info = sm3::Parse(tokens);
   record.hash = record.info.tokens ? sm3::Hash(tokens, record.info.tokens) : 0;
+  const patch::Result result = patch::Patch(tokens);
+  record.patch.outcome = result.outcome;
+  record.patch.frame = result.frame;
+  record.patch.newTemps = result.newTemps;
+  if (result.outcome == patch::Outcome::kPatched)
+    record.patch.slotsAfter = sm3::Parse(result.tokens.data()).slots;
+  record.patch.device = ellipsoids > 0;
   std::lock_guard guard(g_lock);
   g_byPointer[shader] = g_shaders.size();
   g_shaders.push_back(std::move(record));
@@ -143,14 +153,17 @@ bool WriteShaders(const std::string& path) {
   FILE* file = std::fopen(path.c_str(), "w");
   if (!file) return false;
   std::fprintf(file,
-               "# vertex shaders created by the game. patch_room: ellipsoids the slot budget "
-               "allows after the patch (temps: %d needed)\n",
-               kPatchTemps);
+               "# vertex shaders created by the game, and what the loop patch makes of them: "
+               "outcome, corrected frame, temporaries added, slots after, slots left, whether "
+               "the device took it (up to %d ellipsoids per draw)\n",
+               patch::kMaxEllipsoids);
   std::fprintf(file,
                "hash\tversion\ttokens\tinstr\tslots\tmax_temp\tmax_const\tdef_const\trel_const"
-               "\trel_base\tmax_int\tmax_bool\tflow\tskinned\tpos_input\ttemps_ok\tpatch_room"
-               "\tsets\tdraws\n");
-  int skinned = 0, skinned20 = 0, tempsOk = 0, highestConst = -1, lowestRoom = 1 << 30;
+               "\trel_base\tmax_int\tmax_bool\tflow\tskinned\tpos_input\tpatch\tframe"
+               "\tnew_temps\tslots_after\tslots_left\tdevice\tsets\tdraws\n");
+  int skinned = 0, skinned20 = 0, patched = 0, accepted = 0, highestConst = -1;
+  int frames[patch::kFrames] = {};
+  int lowestLeft = 1 << 30;
   for (const ShaderRecord& record : g_shaders) {
     const sm3::Info& info = record.info;
     if (!info.ok || !info.vertex) {
@@ -159,40 +172,47 @@ bool WriteShaders(const std::string& path) {
       continue;
     }
     const bool sm30 = info.major >= 3;
-    const int tempLimit = sm30 ? kTempRegisters30 : kTempRegisters20;
-    const uint32_t slotLimit = sm30 ? kSlots30 : kSlots20;
-    const bool temps = info.maxTemp + kPatchTemps < tempLimit;
-    const uint32_t used = info.slots + kSlotsFixed;
-    const int room = used >= slotLimit ? 0 : int((slotLimit - used) / kSlotsPerEllipsoid);
+    const PatchRecord& p = record.patch;
+    const bool isPatched = p.outcome == patch::Outcome::kPatched;
+    const uint32_t slotLimit = sm30 ? patch::kSlots30 : patch::kSlots20;
+    const int left = isPatched ? int(slotLimit) - int(p.slotsAfter) : 0;
     std::fprintf(file,
-                 "%016llx\tvs_%u_%u\t%zu\t%u\t%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d"
-                 "\t%llu\t%llu\n",
+                 "%016llx\tvs_%u_%u\t%zu\t%u\t%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s"
+                 "\t%d\t%u\t%d\t%d\t%llu\t%llu\n",
                  static_cast<unsigned long long>(record.hash), info.major, info.minor,
                  info.tokens, info.instructions, info.slots, info.maxTemp, info.maxConst,
                  info.maxDefConst, int(info.relativeConst), info.minRelativeBase,
                  info.maxConstInt, info.maxConstBool, int(info.flowControl), int(info.Skinned()),
-                 info.PositionInput(), int(temps), room,
-                 static_cast<unsigned long long>(record.sets),
+                 info.PositionInput(), patch::Describe(p.outcome),
+                 isPatched ? patch::Describe(p.frame) : "-", p.newTemps, p.slotsAfter, left,
+                 int(p.device), static_cast<unsigned long long>(record.sets),
                  static_cast<unsigned long long>(record.draws));
     if (info.Skinned()) {
       ++skinned;
       if (!sm30) ++skinned20;
-      if (temps) ++tempsOk;
       highestConst = std::max(highestConst, info.maxConst);
-      lowestRoom = std::min(lowestRoom, room);
+    }
+    if (isPatched) {
+      ++patched;
+      if (p.device) ++accepted;
+      ++frames[int(p.frame)];
+      lowestLeft = std::min(lowestLeft, left);
     }
   }
+  using patch::Frame;
   std::fprintf(file,
-               "# summary: %zu vertex shaders, %d skinned (%d vs_2_x), %d skinned with %d free "
-               "temporaries, highest constant read by a skinned shader c%d, lowest patch room "
-               "%d ellipsoids\n",
-               g_shaders.size(), skinned, skinned20, tempsOk, kPatchTemps, highestConst,
-               skinned ? lowestRoom : 0);
+               "# summary: %zu vertex shaders, %d skinned (%d vs_2_x), highest constant read by "
+               "a skinned shader c%d; %d patched (%d taken by the device): %d tangent frame, %d "
+               "orthogonal tangents, %d normal, %d position only; fewest slots left %d\n",
+               g_shaders.size(), skinned, skinned20, highestConst, patched, accepted,
+               frames[int(Frame::kTangentFrame)], frames[int(Frame::kOrthogonalTangents)],
+               frames[int(Frame::kNormal)], frames[int(Frame::kPosition)],
+               patched ? lowestLeft : 0);
   std::fclose(file);
-  PHYS_LOG("census: %zu vertex shaders, %d skinned (%d vs_2_x), %d with free temporaries, "
-           "highest constant c%d, lowest room %d",
-           g_shaders.size(), skinned, skinned20, tempsOk, highestConst,
-           skinned ? lowestRoom : 0);
+  PHYS_LOG("census: %zu vertex shaders, %d skinned (%d vs_2_x), highest constant c%d, %d "
+           "patched (%d taken), fewest slots left %d",
+           g_shaders.size(), skinned, skinned20, highestConst, patched, accepted,
+           patched ? lowestLeft : 0);
   return true;
 }
 
