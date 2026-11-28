@@ -7,6 +7,7 @@
 #include "src/hotkey.h"
 #include "src/log.h"
 #include "src/overlay.h"
+#include "src/profile_edit.h"
 #include "src/paths.h"
 #include "src/ui.h"
 #include "src/world.h"
@@ -29,13 +30,10 @@ config::File Gather() {
   file.menu.scale = ui::UserScale();
   file.menu.inputMode = overlay::ReopenMode() == overlay::InputMode::kMenu ? "menu" : "walk";
   file.menu.hotkey = hotkey::Format(overlay::Hotkey());
-  file.profiles.push_back(world::ActiveProfile());
+  file.profiles = world::Profiles();
   return file;
 }
 
-bool SameSkeleton(const std::string& a, const std::string& b) {
-  return a.size() == b.size() && _stricmp(a.c_str(), b.c_str()) == 0;
-}
 
 void Apply(const config::File& file) {
   world::Settings settings = file.simulation;
@@ -48,13 +46,11 @@ void Apply(const config::File& file) {
   const std::optional<hotkey::Hotkey> key = hotkey::Parse(file.menu.hotkey);
   if (!key) PHYS_LOG("store: hotkey \"%s\" is not a key that can be bound; Home instead", file.menu.hotkey.c_str());
   overlay::SetHotkey(key.value_or(hotkey::Default()));
-  // the profile for the installed skeleton; others are kept in the file for later
-  for (const world::Profile& profile : file.profiles)
-    if (SameSkeleton(profile.skeleton, world::kDefaultSkeleton)) {
-      world::ActiveProfile() = profile;
-      world::ProfileChanged();
-      return;
-    }
+  // every profile in the file; the built-in human one when the file has none for that skeleton
+  std::vector<world::Profile> profiles = file.profiles;
+  world::CompleteProfiles(profiles);
+  world::Profiles() = std::move(profiles);
+  world::ProfileChanged();
 }
 
 }  // namespace

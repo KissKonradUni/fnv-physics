@@ -90,6 +90,45 @@ int main() {
   left.parentAxes = false;
   CHECK(world::Mirrored(left, 2).shape.centre.z == 3, "own axes: copied as is");
 
+  // profiles: matching by skeleton, names, new profiles, completing a file's list
+  {
+    using world::Profile;
+    CHECK(world::NormalizeSkeleton("") == "characters\\_male\\skeleton.nif", "empty is the default");
+    CHECK(world::NormalizeSkeleton("Creatures/Dog/Skeleton.NIF") == "creatures\\dog\\skeleton.nif",
+          "case and slashes");
+    std::vector<Profile> profiles{world::DefaultProfile(), world::NewProfile("Creatures\\Dog\\Skeleton.nif")};
+    CHECK(world::MatchProfile(profiles, "") == 0, "NPCs (empty path) get the human profile");
+    CHECK(world::MatchProfile(profiles, "CHARACTERS\\_MALE\\SKELETON.NIF") == 0, "case-insensitive");
+    CHECK(world::MatchProfile(profiles, "creatures\\dog\\skeleton.nif") == 1, "the dog");
+    CHECK(world::MatchProfile(profiles, "creatures\\brahmin\\skeleton.nif") == -1, "no profile: vanilla");
+    CHECK(world::MatchProfile({}, "") == -1, "no profiles at all");
+    CHECK(profiles[1].name == "Dog" && profiles[1].groups.empty() && !profiles[1].weapon.enabled,
+          "a new profile is empty, named after its folder, weapon sway off");
+    CHECK(world::ProfileNameFor("") == "Human" && world::ProfileNameFor("creatures\\nvdeathclaw\\skeleton.nif") ==
+              "Nvdeathclaw" && world::ProfileNameFor("skeleton.nif") == "skeleton.nif", "names");
+
+    std::vector<Profile> fromFile{world::NewProfile("creatures\\dog\\skeleton.nif")};
+    fromFile[0].name.clear();
+    world::CompleteProfiles(fromFile);
+    CHECK(fromFile.size() == 2 && world::MatchProfile(fromFile, "") == 0 && fromFile[1].name == "Dog",
+          "the built-in profile is added first; an unnamed profile gets its name");
+    std::vector<Profile> already{world::DefaultProfile()};
+    already[0].groups.clear();
+    world::CompleteProfiles(already);
+    CHECK(already.size() == 1 && already[0].groups.empty(), "a file's own human profile is kept as it is");
+
+    config::File two;
+    two.profiles = profiles;
+    config::File twoBack;
+    CHECK(config::Read(config::Write(two), twoBack, error) && twoBack.profiles.size() == 2 &&
+              twoBack.profiles[1].skeleton == "creatures\\dog\\skeleton.nif" && twoBack.profiles[1].name == "Dog",
+          "two profiles in the file");
+    config::File old;
+    CHECK(config::Read("{\"profiles\": [{\"skeleton\": \"x\\\\y\\\\skeleton.nif\"}]}", old, error) &&
+              old.profiles.size() == 1 && old.profiles[0].name.empty(),
+          "a profile without a name still loads (%s)", error.c_str());
+  }
+
   // hotkeys: text form, modifiers, refused keys
   {
     using hotkey::Modifier;

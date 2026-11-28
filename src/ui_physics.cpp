@@ -34,8 +34,11 @@ constexpr float kPi = 3.14159265f;
 bool g_debugView = false;
 float g_kickSpeed = 120;
 
-// The region being edited (highlighted in the debug view); -1: none.
+// The profile being edited (index into world::Profiles()) and the region being edited in it
+// (highlighted in the debug view); -1: none.
+int g_editedProfile = 0;
 int g_selectedGroup = -1, g_selectedRegion = -1;
+bool g_armedProfile = false;  // "delete profile" pressed once
 // A delete button pressed once (it asks again); identifies group and region (-1: the group).
 int g_armedGroup = -1, g_armedRegion = -2;
 
@@ -59,8 +62,10 @@ constexpr int kDefaultLateralAxis = 2;
 const world::ActorState* ReferenceActor() {
   const std::vector<world::ActorState>& actors = world::Actors();
   for (const world::ActorState& actor : actors)
-    if (actor.player) return &actor;
-  return actors.empty() ? nullptr : &actors.front();
+    if (actor.player && actor.profile == g_editedProfile) return &actor;
+  for (const world::ActorState& actor : actors)
+    if (actor.profile == g_editedProfile) return &actor;
+  return nullptr;
 }
 
 const std::vector<std::string>& SkeletonBones() {
@@ -92,7 +97,7 @@ bool BonePicker(std::string& bone) {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##filter", "filter", filter, sizeof filter);
     const std::vector<std::string>& bones = SkeletonBones();
-    if (bones.empty()) ImGui::TextDisabled("No simulated actor loaded: no skeleton to list.");
+    if (bones.empty()) ImGui::TextDisabled("No actor with this skeleton nearby: no bones to list.");
     for (const std::string& name : bones) {
       if (filter[0]) {
         std::string lower = name, needle = filter;
@@ -303,9 +308,64 @@ void ShapeEditor(soft::Shape& s) {
 
 }  // namespace
 
+// The profile picker: which skeleton's profile the editor shows, new profiles for skeletons
+// nearby that have none, and deleting one (the human one stays). Returns the edited profile.
+world::Profile& ProfilePicker() {
+  std::vector<world::Profile>& profiles = world::Profiles();
+  g_editedProfile = std::clamp(g_editedProfile, 0, int(profiles.size()) - 1);
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+  if (ImGui::BeginCombo("Profile", profiles[size_t(g_editedProfile)].name.c_str())) {
+    for (int i = 0; i < int(profiles.size()); ++i)
+      if (ImGui::Selectable(profiles[size_t(i)].name.c_str(), i == g_editedProfile)) {
+        g_editedProfile = i;
+        g_selectedGroup = g_selectedRegion = -1;
+      }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("%s", profiles[size_t(g_editedProfile)].skeleton.c_str());
+  ImGui::SameLine();
+  const std::vector<world::UnmatchedSkeleton>& unmatched = world::Unmatched();
+  ImGui::BeginDisabled(unmatched.empty());
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+  if (ImGui::BeginCombo("##new", "New profile for...")) {
+    for (const world::UnmatchedSkeleton& skeleton : unmatched) {
+      char label[256];
+      std::snprintf(label, sizeof label, "%s: %s, %.0f units away (%d nearby)",
+                    world::ProfileNameFor(skeleton.skeleton).c_str(),
+                    skeleton.example.empty() ? "(no name)" : skeleton.example.c_str(),
+                    skeleton.distance, skeleton.actors);
+      if (ImGui::Selectable(label)) {
+        profiles.push_back(world::NewProfile(skeleton.skeleton));
+        g_editedProfile = int(profiles.size()) - 1;
+        g_selectedGroup = g_selectedRegion = -1;
+        world::ProfileChanged();
+      }
+      ImGui::SetItemTooltip("%s", skeleton.skeleton.c_str());
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip(unmatched.empty() ? "Every skeleton nearby already has a profile."
+                                          : "Skeletons of actors nearby that have no profile.");
+  const bool builtIn = world::NormalizeSkeleton(profiles[size_t(g_editedProfile)].skeleton) ==
+                       world::NormalizeSkeleton(world::kDefaultSkeleton);
+  if (!builtIn) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton(g_armedProfile ? "Really delete profile?" : "Delete profile")) {
+      if (g_armedProfile) {
+        profiles.erase(profiles.begin() + g_editedProfile);
+        g_editedProfile = 0;
+        g_selectedGroup = g_selectedRegion = -1;
+        world::ProfileChanged();
+      }
+      g_armedProfile = !g_armedProfile;
+    }
+  }
+  return profiles[size_t(g_editedProfile)];
+}
+
 void PhysicsTab() {
   world::Settings& settings = world::ActiveSettings();
-  world::Profile& profile = world::ActiveProfile();
   const world::Stats& stats = world::LastStats();
 
   ImGui::Checkbox("Simulation", &settings.enabled);
@@ -332,6 +392,7 @@ void PhysicsTab() {
   if (ImGui::Button("Kick forward")) world::Kick(0, {0, g_kickSpeed, 0});
 
   ImGui::SeparatorText("Regions");
+  world::Profile& profile = ProfilePicker();
   if (ImGui::SmallButton("Add group")) g_pending = {Edit::kAddGroup};
   ImGui::SetItemTooltip("Groups switch together and can be limited to women or men.");
   for (int g = 0; g < int(profile.groups.size()); ++g) {
@@ -424,7 +485,7 @@ void PhysicsTab() {
   for (const world::ActorState& actor : world::Actors()) {
     ImGui::Text("%s%s", actor.player ? "> " : "", actor.name.empty() ? "(no name)" : actor.name.c_str());
     for (const world::RegionState& region : actor.regions) {
-      const world::RegionDef* def = world::FindDef(region.group, region.region);
+      const world::RegionDef* def = world::FindDef(actor, region);
       if (!def) continue;  // edited this frame: rebound at the next update
       ImGui::SameLine();
       if (!region.bone) {
@@ -453,12 +514,13 @@ void DrawDebugView() {
   // set it up for the first-person model's own field of view
   if (!world::FrameCamera(rows)) return;
   ImDrawList* list = ImGui::GetBackgroundDrawList();
-  const bool anySelected = world::FindDef(g_selectedGroup, g_selectedRegion) != nullptr;
+  const bool anySelected = world::FindDef(g_editedProfile, g_selectedGroup, g_selectedRegion) != nullptr;
   for (const world::ActorState& actor : world::Actors()) {
     for (const world::RegionState& region : actor.regions) {
-      const world::RegionDef* def = world::FindDef(region.group, region.region);
+      const world::RegionDef* def = world::FindDef(actor, region);
       if (!region.bone || !def) continue;
-      const bool selected = region.group == g_selectedGroup && region.region == g_selectedRegion;
+      const bool selected = actor.profile == g_editedProfile && region.group == g_selectedGroup &&
+                            region.region == g_selectedRegion;
       const ImU32 colour = !def->simulate                ? kShapeOnlyColour
                            : (!anySelected || selected) ? kEllipsoidColour
                                                         : kDimColour;

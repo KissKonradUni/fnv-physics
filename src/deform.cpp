@@ -144,6 +144,7 @@ void FrameEnd() {
   g_stats.recordDraws = g_frameStats.recordDraws;
   g_stats.uploads = g_frameStats.uploads;
   g_stats.foreignWrites += g_frameStats.foreignWrites;
+  g_stats.conflictingWrites += g_frameStats.conflictingWrites;
   g_stats.records = g_frameStats.records;
   g_stats.ellipsoids = g_frameStats.ellipsoids;
   g_stats.originalsBound = g_frameStats.originalsBound;
@@ -155,7 +156,7 @@ void FrameEnd() {
   g_frameStats.originalsBound = g_frameStats.countUploads = g_frameStats.foreignIntegerWrites = 0;
   g_frameStats.culled = 0;
   g_frameStats.patchedDraws = g_frameStats.recordDraws = g_frameStats.uploads = 0;
-  g_frameStats.foreignWrites = 0;
+  g_frameStats.foreignWrites = g_frameStats.conflictingWrites = 0;
 }
 
 // The frame of the stream PatchShader returned last on this thread: creation runs PatchShader,
@@ -287,6 +288,7 @@ void OnConstantsSet(uint32_t start, uint32_t count) {
   if (start + count > patch::kConstantBase) {
     g_uploaded.floatsKnown = false;
     ++g_frameStats.foreignWrites;
+    if (g_currentCap > 0) ++g_frameStats.conflictingWrites;
   }
 }
 

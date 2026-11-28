@@ -23,6 +23,7 @@
 #include "src/nvse_api.h"
 #include "src/overlay.h"
 #include "src/paths.h"
+#include "src/profile_edit.h"
 #include "src/report.h"
 #include "src/scene.h"
 #include "src/screenshot.h"
@@ -42,6 +43,7 @@ constexpr ULONGLONG kDismissIntervalMs = 200;
 constexpr uint32_t kDismissLimit = 32;
 constexpr ULONGLONG kDefaultDeadlineMs = 120'000;
 constexpr ULONGLONG kLoadDeadlineMs = 300'000;  // a save load on a cold cache
+constexpr int kTestMaxActors = 64;  // `reach`: the menu slider's top
 
 const NVSEConsoleInterface* g_console = nullptr;
 std::string g_out;
@@ -187,6 +189,57 @@ void StartCommand(const std::string& line) {
     if (overlay::IsOpen() != (arg == "yes"))
       return Fail(std::string("the menu is ") + (overlay::IsOpen() ? "open" : "closed"));
     Done();
+  } else if (verb == "reach") {
+    world::ActiveSettings().maxDistance = std::strtof(arg.c_str(), nullptr);
+    world::ActiveSettings().maxActors = kTestMaxActors;
+    Done();
+  } else if (verb == "newprofile") {
+    // a profile for the closest skeleton that has none, with one ellipsoid on `arg`
+    const std::vector<world::UnmatchedSkeleton>& unmatched = world::Unmatched();
+    if (unmatched.empty()) return Fail("newprofile: every skeleton nearby has a profile");
+    const auto closest = std::min_element(
+        unmatched.begin(), unmatched.end(),
+        [](const auto& a, const auto& b) { return a.distance < b.distance; });
+    world::Profile profile = world::NewProfile(closest->skeleton);
+    world::GroupDef group{"Test", true, world::Sex::kAny, {}};
+    world::RegionDef region;
+    region.name = "Test";
+    region.bone = arg;
+    group.regions.push_back(region);
+    profile.groups.push_back(group);
+    world::Profiles().push_back(profile);
+    world::ProfileChanged();
+    PHYS_LOG("selftest: newprofile %s (%s) for %s, %.0f units away", profile.name.c_str(),
+             profile.skeleton.c_str(), closest->example.c_str(), closest->distance);
+    Done();
+  } else if (verb == "profiles") {
+    // which profiles the tracked actors use; `creature`: some actor uses a creature profile
+    // and has a region on a bone, and the humans still have theirs; `human`: none does
+    int humans = 0, humanRegions = 0, creatures = 0, creatureRegions = 0;
+    for (const world::ActorState& actor : world::Actors()) {
+      const bool human = world::NormalizeSkeleton(world::Profiles()[size_t(actor.profile)].skeleton) ==
+                         world::NormalizeSkeleton(world::kDefaultSkeleton);
+      int bound = 0;
+      for (const world::RegionState& region : actor.regions) bound += region.bone != 0;
+      (human ? humans : creatures) += 1;
+      (human ? humanRegions : creatureRegions) += bound;
+      PHYS_LOG("selftest: profiles %08X %s: %s, %d regions on bones", actor.refId,
+               actor.name.c_str(), world::Profiles()[size_t(actor.profile)].name.c_str(), bound);
+    }
+    PHYS_LOG("selftest: profiles: %zu profiles; %d human actors (%d regions), %d creatures (%d "
+             "regions); %zu skeletons without a profile nearby",
+             world::Profiles().size(), humans, humanRegions, creatures, creatureRegions,
+             world::Unmatched().size());
+    if (arg == "creature") {
+      if (!creatures || !creatureRegions) return Fail("profiles: no creature tracked with a bound region");
+      if (!humans || !humanRegions) return Fail("profiles: the human actors lost their regions");
+    } else if (arg == "human") {
+      if (creatures) return Fail("profiles: a creature is tracked without a creature profile");
+      if (!humans || !humanRegions) return Fail("profiles: no human actor with regions");
+    } else {
+      return Fail("profiles needs creature or human");
+    }
+    Done();
   } else if (verb == "debugview") {
     ui::SetDebugView(arg == "on");
     Done();
@@ -201,13 +254,15 @@ void StartCommand(const std::string& line) {
       for (const world::RegionState& region : actor.regions) {
         if (!region.bone) continue;
         ++regions;
-        const world::RegionDef& def =
-            world::ActiveProfile().groups[region.group].regions[region.region];
-        const Vec3 o = region.localOffset, l = def.dynamics.limit;
+        const world::RegionDef* found = world::FindDef(actor, region);
+        if (!found) continue;
+        const world::RegionDef& def = *found;
+        // the limit holds in world units along the bone's axes; the local offset is divided by
+        // the bone's scale (smaller actors), so scale it back. Allow rounding.
+        const Vec3 o = region.localOffset * region.boneWorld.scale, l = def.dynamics.limit;
         if (!Finite(o)) ++broken;
         const float extent = (o.x * o.x) / (l.x * l.x) + (o.y * o.y) / (l.y * l.y) +
                              (o.z * o.z) / (l.z * l.z);
-        // the limit holds in the bone's frame before its scale: allow scale and rounding
         if (extent > 1.05f) ++outside;
         largest = std::max(largest, Length(o));
         PHYS_LOG("selftest: physics %08X %s %s offset (%.3f %.3f %.3f) substeps %d", actor.refId,
@@ -254,16 +309,17 @@ void StartCommand(const std::string& line) {
              d.patchedDraws, d.recordDraws, d.uploads, d.countUploads, d.records, d.ellipsoids,
              d.culled, w.meshes);
     PHYS_LOG("selftest: deform since start: highest register written by others c%d (ours from "
-             "c%u), %u foreign writes into it, %u foreign writes of i%u",
-             d.highestForeignRegister, patch::kConstantBase, d.foreignWrites,
+             "c%u), %u foreign writes into it, %u of them while a patched shader was bound, %u "
+             "foreign writes of i%u",
+             d.highestForeignRegister, patch::kConstantBase, d.foreignWrites, d.conflictingWrites,
              d.foreignIntegerWrites, patch::kLoopConstant);
     for (const world::ActorState& actor : world::Actors())
       for (const world::MeshState& mesh : actor.meshes) {
         std::string bindings;
         for (const world::MeshBinding& b : mesh.bindings) {
           const world::RegionState& region = actor.regions[size_t(b.region)];
-          bindings += " " + world::ActiveProfile().groups[region.group].regions[region.region].bone +
-                      "->" + scene::Name(b.anchor) + "(+" + std::to_string(b.chain.size()) + ")";
+          const world::RegionDef* def = world::FindDef(actor, region);
+          bindings += " " + (def ? def->bone : std::string("?")) + "->" + scene::Name(b.anchor) + "(+" + std::to_string(b.chain.size()) + ")";
         }
         PHYS_LOG("selftest: deform %08X %s: %d skin bones, %d active,%s", actor.refId,
                  mesh.name.c_str(), mesh.skinBones, mesh.active, bindings.c_str());
@@ -271,8 +327,9 @@ void StartCommand(const std::string& line) {
     const int patched = d.outcomes[int(patch::Outcome::kPatched)];
     if (deform::PatchingEnabled() && !patched) return Fail("no shader was patched");
     if (d.refused) return Fail(std::to_string(d.refused) + " patched shaders refused by the device");
-    if (d.highestForeignRegister >= int(patch::kConstantBase) || d.foreignWrites)
-      return Fail("someone else wrote c" + std::to_string(d.highestForeignRegister));
+    if (d.conflictingWrites)
+      return Fail(std::to_string(d.conflictingWrites) +
+                  " foreign writes into c128+ while a patched shader was bound");
     if (d.foreignIntegerWrites)
       return Fail(std::to_string(d.foreignIntegerWrites) + " foreign writes of the loop constant");
     if (arg == "records" && (!d.records || !d.recordDraws))
@@ -341,11 +398,12 @@ void StartCommand(const std::string& line) {
   } else if (verb == "inflate") {
     // every region becomes shape only with this inflate (0: back to simulated, no inflate)
     const float amount = std::strtof(arg.c_str(), nullptr);
-    for (world::GroupDef& group : world::ActiveProfile().groups)
-      for (world::RegionDef& region : group.regions) {
-        region.shape.inflate = amount;
-        region.simulate = amount == 0;
-      }
+    for (world::Profile& profile : world::Profiles())
+      for (world::GroupDef& group : profile.groups)
+        for (world::RegionDef& region : group.regions) {
+          region.shape.inflate = amount;
+          region.simulate = amount == 0;
+        }
     world::ProfileChanged();
     Done();
   } else if (verb == "upload") {

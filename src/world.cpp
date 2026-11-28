@@ -10,6 +10,7 @@
 #include "src/deform.h"
 #include "src/engine.h"
 #include "src/log.h"
+#include "src/profile_edit.h"
 #include "src/scene.h"
 
 namespace phys::world {
@@ -41,7 +42,7 @@ bool DebugFlag(const char* flag) {
 }
 const bool g_noWeapon = DebugFlag("noweapon"), g_noLookup = DebugFlag("nolookup");
 
-Profile g_profile = DefaultProfile();
+std::vector<Profile> g_profiles{DefaultProfile()};
 Settings g_settings = [] {
   Settings settings;
   // self-test bisection: FNV_PHYSICS_SIM=0 starts with the simulation off
@@ -52,6 +53,7 @@ Settings g_settings = [] {
 }();
 uint32_t g_profileVersion = 1, g_boundVersion = 0;
 std::vector<ActorState> g_actors;
+std::vector<UnmatchedSkeleton> g_unmatched;  // this frame's
 Stats g_stats;
 uint32_t g_frame = 0;
 int g_rescans = 0;  // this frame
@@ -61,11 +63,6 @@ float g_cameraRows[3][4] = {};
 bool g_cameraValid = false;
 DWORD g_mainThread = 0;          // the thread of xNVSE's main-loop message
 uint32_t g_beginScenes = 0;      // BeginScene calls this frame (diagnostics)
-
-std::string Lower(std::string text) {
-  for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
-  return text;
-}
 
 Transform WorldTransform(uintptr_t object) {
   return scene::Get<Transform>(object + engine::av::kWorldRotate);
@@ -100,7 +97,7 @@ bool IsArmHolster(uintptr_t parent) {
 
 void UpdateWeapon(ActorState& actor, float seconds) {
   WeaponState& weapon = actor.weapon;
-  const WeaponDef& def = g_profile.weapon;
+  const WeaponDef& def = g_profiles[size_t(actor.profile)].weapon;
   // the model is the first child of the `Weapon` bone; it changes when the weapon does
   uintptr_t node = 0;
   if (weapon.bone)
@@ -307,7 +304,7 @@ void BuildRecords(ActorState& actor, std::vector<deform::Record>& records, Stats
     items.clear();
     for (const MeshBinding& binding : mesh.bindings) {
       const RegionState& region = actor.regions[size_t(binding.region)];
-      const RegionDef* def = FindDef(region.group, region.region);
+      const RegionDef* def = FindDef(actor, region);
       if (!region.bone || !def) continue;
       if (def->shape.strength == 0 && def->shape.inflate == 0) continue;
       // the rest chain from A down to B, from the live local transforms (soft-body bones are
@@ -353,10 +350,20 @@ void Drop(ActorState& actor) {
   actor.root = 0;
 }
 
-bool SkeletonMatches(uintptr_t base) {
-  std::string path = Lower(scene::String(scene::Get<uintptr_t>(base + engine::actorBase::kModelPath)));
-  if (path.empty()) path = kDefaultSkeleton;  // NPC base forms (M1 census)
-  return path == Lower(g_profile.skeleton);
+// The base form's skeleton path (TESModel), normalized; empty for NPCs means the default.
+std::string SkeletonOf(uintptr_t base) {
+  return NormalizeSkeleton(scene::String(scene::Get<uintptr_t>(base + engine::actorBase::kModelPath)));
+}
+
+void NoteUnmatched(const std::string& skeleton, uintptr_t base, float distance) {
+  auto found = std::find_if(g_unmatched.begin(), g_unmatched.end(),
+                            [&](const UnmatchedSkeleton& u) { return u.skeleton == skeleton; });
+  if (found == g_unmatched.end()) {
+    g_unmatched.push_back({skeleton, {}, distance, 0});
+    found = g_unmatched.end() - 1;
+    found->example = scene::String(scene::Get<uintptr_t>(base + engine::actorBase::kFullName));
+  }
+  ++found->actors;  // candidates come closest first: the first one seen is the example
 }
 
 bool SexMatches(Sex sex, bool female) {
@@ -366,8 +373,9 @@ bool SexMatches(Sex sex, bool female) {
 // Binds the profile's regions to this actor's bones (after a new root or profile change).
 void Bind(ActorState& actor) {
   actor.regions.clear();
-  for (int g = 0; g < int(g_profile.groups.size()); ++g) {
-    const GroupDef& group = g_profile.groups[g];
+  const Profile& profile = g_profiles[size_t(actor.profile)];
+  for (int g = 0; g < int(profile.groups.size()); ++g) {
+    const GroupDef& group = profile.groups[g];
     if (!group.enabled || !SexMatches(group.sex, actor.female)) continue;
     for (int r = 0; r < int(group.regions.size()); ++r) {
       RegionState state;
@@ -417,7 +425,12 @@ ActorState* Track(const Candidate& candidate) {
   const uintptr_t base = Get<uintptr_t>(candidate.ref + engine::refr::kBaseForm);
   const uint8_t baseType = Get<uint8_t>(base + engine::form::kType);
   if (baseType != engine::form::kTypeNpc && baseType != engine::form::kTypeCreature) return nullptr;
-  if (!SkeletonMatches(base)) return nullptr;
+  const std::string skeleton = SkeletonOf(base);
+  const int profile = MatchProfile(g_profiles, skeleton);
+  if (profile < 0) {
+    NoteUnmatched(skeleton, base, candidate.distance);
+    return nullptr;
+  }
   const uintptr_t renderState = Get<uintptr_t>(candidate.ref + engine::refr::kRenderState);
   const uintptr_t root = renderState ? Get<uintptr_t>(renderState + engine::refr::kRenderStateRoot) : 0;
   if (!root) return nullptr;
@@ -434,7 +447,9 @@ ActorState* Track(const Candidate& candidate) {
   actor.player = candidate.player;
   actor.distance = candidate.distance;
   actor.seenFrame = g_frame;
-  if (actor.root != root || g_boundVersion != g_profileVersion) {
+  if (actor.root != root || g_boundVersion != g_profileVersion || actor.profile != profile) {
+    actor.profile = profile;
+    actor.skeleton = skeleton;
     if (actor.root != root) {
       Drop(actor);
       actor.root = root;
@@ -458,13 +473,19 @@ ActorState* Track(const Candidate& candidate) {
 
 }  // namespace
 
-Profile& ActiveProfile() { return g_profile; }
+std::vector<Profile>& Profiles() { return g_profiles; }
 
-const RegionDef* FindDef(int group, int region) {
-  if (group < 0 || group >= int(g_profile.groups.size())) return nullptr;
-  const GroupDef& g = g_profile.groups[size_t(group)];
+const RegionDef* FindDef(int profile, int group, int region) {
+  if (profile < 0 || profile >= int(g_profiles.size())) return nullptr;
+  const Profile& p = g_profiles[size_t(profile)];
+  if (group < 0 || group >= int(p.groups.size())) return nullptr;
+  const GroupDef& g = p.groups[size_t(group)];
   return region >= 0 && region < int(g.regions.size()) ? &g.regions[size_t(region)] : nullptr;
 }
+const RegionDef* FindDef(const ActorState& actor, const RegionState& region) {
+  return FindDef(actor.profile, region.group, region.region);
+}
+const std::vector<UnmatchedSkeleton>& Unmatched() { return g_unmatched; }
 Settings& ActiveSettings() { return g_settings; }
 void ProfileChanged() { ++g_profileVersion; }
 const std::vector<ActorState>& Actors() { return g_actors; }
@@ -488,13 +509,15 @@ void Update() {
   if (g_settings.enabled && !engine::GameMenuOpen()) {
     std::vector<deform::Record>& records = deform::BeginRecords();
     const std::vector<Candidate> candidates = Candidates();
+    g_unmatched.clear();
     for (const Candidate& candidate : candidates) {
       ActorState* actor = Track(candidate);
       if (!actor) continue;
       ++stats.actors;
       for (RegionState& region : actor->regions) {
         if (!region.bone) continue;
-        const RegionDef& def = g_profile.groups[region.group].regions[region.region];
+        const RegionDef& def =
+            g_profiles[size_t(actor->profile)].groups[size_t(region.group)].regions[size_t(region.region)];
         region.boneWorld = WorldTransform(region.bone);
         region.restWorld = region.boneWorld.Apply(region.axes * def.shape.centre);
         if (!def.simulate) {  // shape only

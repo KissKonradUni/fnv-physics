@@ -40,7 +40,8 @@
 namespace phys::patch {
 
 // Constant registers (M1 census, docs/shader-census.md: skinned shaders read at most about
-// c118, other vertex shaders at most c45; M5: nothing else writes c128 or above, measured).
+// c118, other vertex shaders at most c45 directly; one instanced vs_3_0 shader reads c[20 + a0]
+// up to about c173, uploaded before each of its draws, which is harmless: DESIGN.md §5).
 // A shader that reads c128+ is not patched.
 inline constexpr uint32_t kConstantBase = 128;     // def'd by the patch: (0, 1, 0, 0)
 inline constexpr uint32_t kFirstEllipsoid = 129;

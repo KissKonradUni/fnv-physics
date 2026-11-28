@@ -19,6 +19,12 @@
 //   hotkey <key>        set the menu hotkey ("Ctrl+F10"; src/hotkey.h names)
 //   presskey <key>      the hotkey poll sees this key (and modifier) down for one frame
 //   expectopen yes|no   fail unless the menu is open (closed)
+//   reach <units>       simulate actors up to this distance (and up to 64 of them)
+//   newprofile <bone>   a profile for the closest skeleton nearby that has none, with one
+//                       ellipsoid on that bone
+//   profiles creature|human  log which profile each tracked actor uses; `creature`: fail
+//                       unless a creature is tracked with a region on a bone and the humans
+//                       keep theirs; `human`: fail if any creature is tracked
 //   expectmode <mode>   fail unless the menu is open in that mode
 //   debugview on|off    the menu's in-world debug view
 //   kick <speed>        push every simulated region up by speed units/s
@@ -28,8 +34,8 @@
 //   checkweapon         fail unless the engine carried our weapon rotation into the pose
 //   deform [records|none]  log the GPU deformation (shader outcomes, last frame's draws,
 //                       every simulated mesh and its bindings); fail when nothing was patched,
-//                       the device refused a patched shader or someone else wrote our
-//                       constants; `records`: fail without draws that got ellipsoids, `none`:
+//                       the device refused a patched shader, someone else wrote c128+ while
+//                       a patched shader was bound, or wrote i0/i1; `records`: fail without draws that got ellipsoids, `none`:
 //                       fail with any
 //   inflate <amount>    every region shape only with this inflate (0: simulated again)
 //   upload on|off       per-draw ellipsoid constants (off: every draw gets zeros)

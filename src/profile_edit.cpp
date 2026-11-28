@@ -1,8 +1,48 @@
 #include "src/profile_edit.h"
 
+#include <cctype>
 #include <cstring>
 
 namespace phys::world {
+
+std::string NormalizeSkeleton(std::string_view path) {
+  std::string out(path.empty() ? std::string_view(kDefaultSkeleton) : path);
+  for (char& c : out) c = c == '/' ? '\\' : char(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+int MatchProfile(const std::vector<Profile>& profiles, std::string_view skeletonPath) {
+  const std::string wanted = NormalizeSkeleton(skeletonPath);
+  for (size_t i = 0; i < profiles.size(); ++i)
+    if (NormalizeSkeleton(profiles[i].skeleton) == wanted) return int(i);
+  return -1;
+}
+
+std::string ProfileNameFor(std::string_view skeletonPath) {
+  const std::string path = NormalizeSkeleton(skeletonPath);
+  if (path == NormalizeSkeleton(kDefaultSkeleton)) return "Human";
+  const size_t file = path.rfind('\\');
+  if (file == std::string::npos || file == 0) return path;
+  const size_t folder = path.rfind('\\', file - 1);
+  std::string name = path.substr(folder == std::string::npos ? 0 : folder + 1,
+                                 file - (folder == std::string::npos ? 0 : folder + 1));
+  if (!name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+  return name;
+}
+
+Profile NewProfile(std::string_view skeletonPath) {
+  Profile profile;
+  profile.skeleton = NormalizeSkeleton(skeletonPath);
+  profile.name = ProfileNameFor(skeletonPath);
+  profile.weapon.enabled = false;
+  return profile;
+}
+
+void CompleteProfiles(std::vector<Profile>& profiles) {
+  if (MatchProfile(profiles, kDefaultSkeleton) < 0) profiles.insert(profiles.begin(), DefaultProfile());
+  for (Profile& profile : profiles)
+    if (profile.name.empty()) profile.name = ProfileNameFor(profile.skeleton);
+}
 
 std::string OtherSide(const std::string& name) {
   static constexpr const char* kPairs[][2] = {{".L", ".R"}, {" L ", " R "}, {"Left", "Right"},

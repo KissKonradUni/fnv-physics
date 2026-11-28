@@ -1,0 +1,17 @@
+# M6: creature profiles. Without a creature profile no creature is tracked; with one made for
+# the closest creature skeleton, that creature is simulated and the humans keep their regions.
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+reach 16384
+wait 1000
+profiles human
+newprofile Bip01 Spine
+wait 1000
+profiles creature
+physics
+deform records
+quit

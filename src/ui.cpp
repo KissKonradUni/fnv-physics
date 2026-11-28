@@ -169,7 +169,7 @@ void DeformationDetails(uint32_t refId) {
       bool first = true;
       for (const world::MeshBinding& binding : mesh.bindings) {
         const world::RegionState& region = actor.regions[size_t(binding.region)];
-        const world::RegionDef* def = world::FindDef(region.group, region.region);
+        const world::RegionDef* def = world::FindDef(actor, region);
         if (!def) continue;
         if (!first) ImGui::SameLine();
         first = false;

@@ -8,6 +8,7 @@ namespace phys::world {
 // Breast gravity is off because the meshes are modelled in their resting, already sagging shape.
 Profile DefaultProfile() {
   Profile profile;
+  profile.name = "Human";
   profile.skeleton = kDefaultSkeleton;
 
   GroupDef breasts{"Breasts", true, Sex::kFemale, {}};

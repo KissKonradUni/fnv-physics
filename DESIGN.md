@@ -116,8 +116,12 @@ count): `i0 = (count, 0, 5)` is set per draw and ellipsoid k is read as `c[aL + 
 constant register (the conservative `vs_2_0` rule), and no `_sat` modifier is used. With a
 count of 0, or zero constants, the result is exactly `v_pos` (native interpreter tests). The
 window is safe: no skinned shader reads c128+ or integer constants (a shader that does is not
-patched), and nothing else writes above c97 (measured; a hook on the constant setters reports
-any write into our range). Every one of the 129 skinned shaders is patched. Each patched
+patched). Outdoors, one unpatched game shader (vs_3_0, unskinned, reading `c[20 + a0]`:
+instanced geometry) gets up to c173 written by `NiD3DShaderConstantMap::ConfigureShaderConstantMap`
+before each of its draws (measured 2026-11-29; the Strip had none). That is harmless: it reads
+only what it was just given, and a write into c128+ marks our uploaded ellipsoids unknown, so
+our next patched draw uploads again. A hook on the constant setters counts the real conflict,
+a write into c128+ while a patched shader is bound; the self-test fails on it. Every one of the 129 skinned shaders is patched. Each patched
 shader's original is kept and can be bound instead (menu: "Original shaders").
 
 **Per-mesh culling:** only vertices inside an ellipsoid (at their bind position) move, so a

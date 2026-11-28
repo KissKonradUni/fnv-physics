@@ -455,3 +455,32 @@ docs/shader-census.md has the numbers.
   logs once.
 - **Self-test:** `hotkey`, `presskey` (an injected key state for one poll, so the toggle's
   modifier logic runs as in play) and `expectopen`. Real key presses are the owner's to try.
+
+## 2026-11-29 — Creature profiles
+
+- **One profile per skeleton, looked up per actor:** an actor keeps the index of the profile
+  for its base form's skeleton path (normalized: lower case, backslashes, empty = the default
+  human skeleton). No profile, no tracking: creatures stay vanilla until a profile exists.
+  The lookup is a string compare per candidate per frame (at most 16 actors, a few profiles).
+- **Made from what is nearby:** the menu offers "New profile for..." with the skeletons of
+  this frame's candidates that have no profile (name, closest actor, distance), instead of a
+  file picker or a typed path. A new profile is empty and has weapon sway off; the human
+  profile cannot be deleted. Nothing ships for creatures (owner).
+- **Config:** every profile is saved (before, only the human one was written back, so other
+  profiles in the file were lost on save). Profiles have a `name`; files from before get it
+  from the skeleton's folder. A file without a human profile gets the built-in one first.
+- **Self-test** (`tests/selftest/profiles.txt`): with `reach 16384`, no creature is tracked;
+  after `newprofile Bip01 Spine` four Mister Gutsies are, with their region bound, and the
+  eight humans keep their 28 regions.
+- **The physics check scaled the wrong way:** the limit holds in world units, the logged
+  offset is in the bone's frame divided by its scale, so smaller actors (Mini Boomers) seemed
+  out of their limit. The check now scales the offset back. Test-only.
+- **Foreign constant writes are not a conflict by themselves:** the new save is outdoors
+  (Nellis), where an unpatched instanced vs_3_0 shader gets c20 up to c173 written by
+  `NiD3DShaderConstantMap::ConfigureShaderConstantMap` (0x00E826D0) before each of its draws.
+  Harmless (DESIGN.md §5); the self-test now fails only on writes into c128+ while a patched
+  shader is bound (none). Found with a temporary log of the writer, the bound shader and its
+  parsed header; removed after.
+- **identity.txt's last step needs a visible actor:** in this save the third-person camera
+  shows no actor, so the deformed shot cannot differ from the rigid one. The identity checks
+  themselves (patched with zeros = originals) still pass.

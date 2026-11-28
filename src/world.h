@@ -13,7 +13,7 @@
 
 namespace phys::world {
 
-// --- Profile (hard-coded defaults until the config file, M5) ----------------------------------
+// --- Profiles (DESIGN.md §6, §8): one per skeleton; the built-in one is for the human skeleton --
 
 enum class Sex : uint8_t { kAny, kFemale, kMale };
 
@@ -49,6 +49,7 @@ struct WeaponDef {
 };
 
 struct Profile {
+  std::string name;      // shown in the menu
   std::string skeleton;  // lower case; NPC base forms with no skeleton path use the default
   std::vector<GroupDef> groups;
   WeaponDef weapon;
@@ -66,18 +67,19 @@ inline constexpr char kDefaultSkeleton[] = "characters\\_male\\skeleton.nif";
 // The built-in profile for the installed skeleton (src/profile_defaults.cpp).
 Profile DefaultProfile();
 
-Profile& ActiveProfile();
+// Every profile; an actor uses the one for its skeleton (src/profile_edit.h MatchProfile).
+std::vector<Profile>& Profiles();
 Settings& ActiveSettings();
-// The definition of a region state, or null when the profile changed under it (an editor
+// The definition of a region state, or null when the profiles changed under it (an editor
 // deletion before the next Update rebinds).
-const RegionDef* FindDef(int group, int region);
+const RegionDef* FindDef(int profile, int group, int region);
 // Call after changing the profile's structure (adding or removing groups or regions).
 void ProfileChanged();
 
 // --- State (read by the menu, the debug view and, from M4, the GPU deformation) ---------------
 
 struct RegionState {
-  int group = -1, region = -1;  // indices into the profile
+  int group = -1, region = -1;  // indices into the actor's profile
   uintptr_t bone = 0;           // 0: the skeleton has no such bone
   Mat3 axes;                    // parent axes in the bone's frame (identity: bone axes)
   Transform boneWorld;          // this frame
@@ -138,6 +140,8 @@ struct MeshState {
 struct ActorState {
   uint32_t refId = 0;
   uintptr_t ref = 0, root = 0;  // root held while cached
+  int profile = -1;             // index into Profiles()
+  std::string skeleton;         // normalized skeleton path
   std::string name;
   bool female = false, player = false;
   float distance = 0;
@@ -150,6 +154,18 @@ struct ActorState {
 };
 
 const std::vector<ActorState>& Actors();
+// The definition of one of an actor's regions (null as for FindDef).
+const RegionDef* FindDef(const ActorState& actor, const RegionState& region);
+
+// Skeletons of nearby actors that no profile is for (this frame's candidates): what the
+// menu offers to make a profile for.
+struct UnmatchedSkeleton {
+  std::string skeleton;  // normalized
+  std::string example;   // the closest such actor's name
+  float distance = 0;    // its distance
+  int actors = 0;
+};
+const std::vector<UnmatchedSkeleton>& Unmatched();
 
 struct Stats {
   float seconds = 0;          // simulated frame time

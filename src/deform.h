@@ -57,8 +57,12 @@ struct Stats {
   uint32_t recordDrawsByFrame[4] = {};  // draws with ellipsoids, by the shader's patch::Frame
   uint32_t originalsBound = 0;  // SetVertexShader calls given the unpatched original
   // since start: writes by anyone else into our float range (c128+) or the loops' i0, i1, and the
-  // highest float register anyone else wrote (the c128 window is only safe while it stays below)
-  uint32_t foreignWrites = 0, foreignIntegerWrites = 0;
+  // highest float register anyone else wrote. Foreign writes are harmless for unpatched shaders
+  // that read them (the game's instanced vs_3_0 shader reads c[20 + a0] up to about c173, and
+  // uploads before each of its draws; our upload state is then marked unknown). A conflict is
+  // a foreign write into c128+ while one of our patched shaders is bound: the game would be
+  // feeding that shader registers the patch has taken.
+  uint32_t foreignWrites = 0, foreignIntegerWrites = 0, conflictingWrites = 0;
   int highestForeignRegister = -1;
 };
 const Stats& LastStats();
