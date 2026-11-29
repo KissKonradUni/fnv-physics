@@ -129,6 +129,24 @@ int main() {
           "a profile without a name still loads (%s)", error.c_str());
   }
 
+  // the Simple editor's mappings
+  {
+    CHECK(world::BounceOf(1.0f) == 0 && world::BounceOf(1.4f) == 0 && world::BounceOf(world::kMinDamping) == 1,
+          "bounce ends");
+    for (float bounce : {0.0f, 0.25f, 0.5f, 0.8f, 1.0f})
+      CHECK(std::fabs(world::BounceOf(world::DampingFor(bounce)) - bounce) < 1e-5f, "bounce %g round trip", bounce);
+    Vec3 radii{8, 4, 2};
+    world::SetSize(radii, 4);
+    CHECK(world::SizeOf(radii) == 4 && radii.y == 2 && radii.z == 1, "size keeps proportions");
+    soft::Dynamics dynamics;
+    dynamics.gravity = 0.3f;
+    world::Apply(world::kPresets[1], dynamics);
+    CHECK(world::Matches(world::kPresets[1], dynamics) && !world::Matches(world::kPresets[0], dynamics) &&
+              dynamics.gravity == 0.3f, "presets set frequency and damping only");
+    const world::Profile builtIn = world::DefaultProfile();
+    CHECK(world::Matches(world::kPresets[1], builtIn.groups[0].regions[0].dynamics), "Natural is the built-in breast tuning");
+  }
+
   // hotkeys: text form, modifiers, refused keys
   {
     using hotkey::Modifier;

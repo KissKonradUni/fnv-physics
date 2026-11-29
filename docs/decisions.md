@@ -484,3 +484,39 @@ docs/shader-census.md has the numbers.
 - **identity.txt's last step needs a visible actor:** in this save the third-person camera
   shows no actor, so the deformed shot cannot differ from the rigid one. The identity checks
   themselves (patched with zeros = originals) still pass.
+
+## 2026-11-29 — New UI
+
+- **Fonts from resources:** Inter Regular, Inter SemiBold and Lucide are `RCDATA` in the DLL
+  (about 3 MB) and handed to ImGui with `FontDataOwnedByAtlas = false`, so the atlas reads the
+  mapped resource and nothing is copied. Lucide is merged into both Inter fonts over its
+  private-use range. A missing resource (or `FNV_PHYSICS_DEBUG=nofonts`, for the self-test)
+  falls back to the system fonts of M2 with no icons: icon buttons then show their text.
+- **Inter's private-use glyphs are excluded:** Inter 4.1 has 745 glyphs of its own in
+  U+E000–U+F6C3, over Lucide's range, and the first font of a merge wins, so the first
+  screenshots showed letters and digits for half the icons. Inter's source now excludes
+  Lucide's range (`GlyphExcludeRanges`, ImGui 1.92+). Found by reading both fonts' `cmap`.
+- **Slider grabs are the dim accent:** ImGui draws the value over the grab, and light text on
+  the bright accent was unreadable.
+- **Widgets of our own over plain ImGui** (`src/ui_widgets.*`): label-left rows, an animated
+  switch, a segmented control with a sliding pill, icon buttons with tooltips, a two-step
+  delete ("Really?", disarms after 3 s), sidebar entries, cards. Animations keep their state in
+  ImGui's per-window storage. Rejected: RmlUi for now (DESIGN.md §7: the fallback if ImGui is
+  ever not enough).
+- **Pages instead of tabs:** a sidebar (Body, Weapons, Actors, Debug, Settings) with a short
+  fade and slide on a page change; the header holds the input mode, Save / Revert and the save
+  state. The Body page is a tree and an inspector; the first ellipsoid is selected when nothing
+  is, so the inspector is never empty, and the debug view dims the others only while the Body
+  page shows (elsewhere every ellipsoid is drawn alike).
+- **Simple mapping:** Size is the largest radius and scales all three; Amount is strength as a
+  percentage; Bounce is linear between critical damping (0) and a ratio of 0.05 (100%), with an
+  overdamped ratio reading 0; Movement limit scales the limit box like Size. Weapons get
+  firmness and bounce in Simple; the tip and the rest in Advanced. The mode is kept per
+  (profile, group, ellipsoid) in the menu only; duplicates and mirrors inherit it.
+- **Presets** set frequency and damping only: Firm 5.0 Hz / 0.45, Natural 3.5 / 0.2 (the
+  built-in breast tuning), Soft 2.5 / 0.25, Jiggly 2.0 / 0.1. The one matching the current
+  values is highlighted. Starting values: the owner tunes them.
+- **Freeze is a switch** over the time scale (0 while on, the old value back when off); the
+  time scale is a saved setting, so saving while frozen saves 0.
+- **Self-test verbs** `page <name>` (no fade, so the shot shows the page) and
+  `editmode simple|advanced`; `tests/selftest/ui.txt` shoots every page and both editor modes.

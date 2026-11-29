@@ -1,0 +1,6 @@
+// Files built into fnv_physics.dll: the menu's fonts (DESIGN.md §7, external/fonts/README.md).
+#include "resources.h"
+
+FNV_PHYSICS_FONT_TEXT RCDATA "../external/fonts/inter/Inter-Regular.ttf"
+FNV_PHYSICS_FONT_HEADING RCDATA "../external/fonts/inter/Inter-SemiBold.ttf"
+FNV_PHYSICS_FONT_ICONS RCDATA "../external/fonts/lucide/lucide.ttf"

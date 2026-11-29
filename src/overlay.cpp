@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,9 +25,12 @@
 #include "src/d3d9_hooks.h"
 #include "src/engine.h"
 #include "src/hotkey.h"
+#include "src/icons.h"
 #include "src/input_filter.h"
 #include "src/log.h"
+#include "src/resources.h"
 #include "src/ui.h"
+#include "src/ui_widgets.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wParam,
                                                              LPARAM lParam);
@@ -39,8 +43,12 @@ constexpr SHORT kKeyDownNow = SHORT(0x8000);  // GetAsyncKeyState: key is down
 // lines was a bit big); the user's scale slider multiplies the result.
 constexpr float kBaseHeight = 1200.0f;
 constexpr float kBaseFontPixels = 16.0f;
-// Fonts tried in order from the Windows fonts folder (Wine's prefix has Tahoma and Arial).
+// Fallback fonts, tried in order from the Windows fonts folder (Wine's prefix has Tahoma and
+// Arial), when the built-in ones cannot be loaded.
 constexpr const char* kFonts[] = {"segoeui.ttf", "tahoma.ttf", "arial.ttf"};
+// The icon font is drawn on the text's grid: one em wide, nudged down to sit on the baseline
+// like a capital (Lucide's glyphs fill the em box; measured on screenshots).
+constexpr float kIconBaselineShift = 0.12f;  // of the font size
 
 enum class State { kIdle, kReady, kFailed };
 State g_state = State::kIdle;
@@ -148,7 +156,70 @@ void OnFilteredWheel(float notches) {
 
 // --- ImGui lifetime ---------------------------------------------------------------------------
 
+// A file built into the DLL (src/resources.rc); false when it is missing.
+// RT_RCDATA (winuser.h) as its number: the macro's type follows UNICODE, the call is ANSI.
+constexpr WORD kResourceTypeRcData = 10;
+
+bool Resource(int id, void*& data, int& size) {
+  HMODULE module = nullptr;
+  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCSTR>(&Resource), &module))
+    return false;
+  const HRSRC found = FindResourceA(module, MAKEINTRESOURCEA(id), MAKEINTRESOURCEA(kResourceTypeRcData));
+  const HGLOBAL loaded = found ? LoadResource(module, found) : nullptr;
+  data = loaded ? LockResource(loaded) : nullptr;
+  size = found ? int(SizeofResource(module, found)) : 0;
+  return data && size > 0;
+}
+
+// A built-in font with the icons merged in; null when a resource is missing. ImGui reads the
+// resource memory in place (it stays mapped while the DLL is loaded).
+ImFont* AddBuiltInFont(ImGuiIO& io, int id, float pixels, bool& icons) {
+  void* data = nullptr;
+  int size = 0;
+  if (!Resource(id, data, size)) return nullptr;
+  ImFontConfig text;
+  // Inter has glyphs of its own in the private-use area (745 of them, U+E000 to U+F6C3) where
+  // Lucide's icons are: without this, Inter's win and some icons show as letters or digits
+  static constexpr ImWchar kTextExclude[] = {ImWchar(icon::kFirst), ImWchar(icon::kLast), 0};
+  text.GlyphExcludeRanges = kTextExclude;
+  text.FontDataOwnedByAtlas = false;
+  ImFont* font = io.Fonts->AddFontFromMemoryTTF(data, size, pixels, &text);
+  if (!font) return nullptr;
+  void* iconData = nullptr;
+  int iconSize = 0;
+  icons = Resource(FNV_PHYSICS_FONT_ICONS, iconData, iconSize);
+  if (icons) {
+    static constexpr ImWchar kIconRange[] = {ImWchar(icon::kFirst), ImWchar(icon::kLast), 0};
+    ImFontConfig merge;
+    merge.FontDataOwnedByAtlas = false;
+    merge.MergeMode = true;
+    merge.GlyphMinAdvanceX = pixels;
+    merge.GlyphOffset = ImVec2(0, pixels * kIconBaselineShift);
+    icons = io.Fonts->AddFontFromMemoryTTF(iconData, iconSize, pixels, &merge, kIconRange) != nullptr;
+  }
+  return font;
+}
+
 void LoadFont(ImGuiIO& io, float pixels) {
+  // the built-in fonts (DESIGN.md §7); FNV_PHYSICS_DEBUG=nofonts tests the fallback
+  char debug[64] = {};
+  const bool withhold = GetEnvironmentVariableA("FNV_PHYSICS_DEBUG", debug, sizeof debug) &&
+                        std::strstr(debug, "nofonts");
+  bool icons = false, headingIcons = false;
+  ImFont* text = withhold ? nullptr : AddBuiltInFont(io, FNV_PHYSICS_FONT_TEXT, pixels, icons);
+  ImFont* heading = text ? AddBuiltInFont(io, FNV_PHYSICS_FONT_HEADING, pixels, headingIcons) : nullptr;
+  if (text) {
+    io.FontDefault = text;
+    ui::SetFonts(heading, icons && (headingIcons || !heading));
+    PHYS_LOG("overlay: built-in fonts (Inter%s, icons %s) at %.0f px", heading ? " and Inter SemiBold" : "",
+             icons ? "on" : "off", pixels);
+    return;
+  }
+  ui::SetFonts(nullptr, false);
+  PHYS_LOG(withhold ? "overlay: the built-in fonts withheld (FNV_PHYSICS_DEBUG=nofonts); system fonts"
+                    : "overlay: the built-in fonts could not be loaded; system fonts");
   char windows[MAX_PATH] = {};
   if (GetWindowsDirectoryA(windows, sizeof windows))
     for (const char* name : kFonts) {

@@ -1,18 +1,25 @@
-// The menu's Physics tab and the in-world debug view (see ui.h).
+// The menu's Body and Weapons pages, the Debug page's physics part and the in-world debug view
+// (see ui.h; layout in DESIGN.md §7).
 #include <imgui.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "src/engine.h"
+#include "src/icons.h"
 #include "src/profile_edit.h"
 #include "src/scene.h"
 #include "src/ui.h"
+#include "src/ui_widgets.h"
 #include "src/world.h"
 
 namespace phys::ui {
@@ -29,18 +36,115 @@ constexpr int kCircleSegments = 28;
 // on a slider still accepts any typed value.
 constexpr float kMinRadius = 0.2f, kMaxRadius = 80.0f;
 constexpr float kMaxInflate = 5.0f;
+constexpr float kMaxStrength = 2.0f;
+constexpr float kMinFrequency = 0.3f, kMaxFrequency = 12.0f;  // Hz
+constexpr float kMaxDampingRatio = 1.5f;
+constexpr float kMinLimit = 0.1f, kMaxLimit = 30.0f;          // units
+constexpr float kMaxWeaponAngle = 45.0f;                      // degrees
+constexpr float kPercent = 100.0f;                            // Simple shows shares as percent
 constexpr float kPi = 3.14159265f;
+// Layout, in em (the font size): the Body page's tree pane and the profile combos.
+constexpr float kTreeEm = 16.0f;
+constexpr float kProfileComboEm = 14.0f;
+constexpr int kNameCapacity = 64;  // characters of a group or ellipsoid name, with the end
 
 bool g_debugView = false;
 float g_kickSpeed = 120;
+float g_frozenTimeScale = 1;  // the time scale Freeze put aside (restored on unfreeze)
+int g_bodyPageFrame = -1;     // the last ImGui frame the Body page was drawn in
 
-// The profile being edited (index into world::Profiles()) and the region being edited in it
-// (highlighted in the debug view); -1: none.
+// The profile being edited (index into world::Profiles()) and the selection in it: a group
+// (region -1) or an ellipsoid; highlighted in the debug view while the Body page shows.
 int g_editedProfile = 0;
 int g_selectedGroup = -1, g_selectedRegion = -1;
-bool g_armedProfile = false;  // "delete profile" pressed once
-// A delete button pressed once (it asks again); identifies group and region (-1: the group).
-int g_armedGroup = -1, g_armedRegion = -2;
+
+// Simple / Advanced per ellipsoid (DESIGN.md §7): UI state, not saved. Keyed by (profile,
+// group, region); the weapon's choice is (profile, -1, -1). Present: Advanced.
+using EditorKey = std::tuple<int, int, int>;
+std::set<EditorKey> g_advanced;
+
+// Moves the keys when the lists change: `map` gives a key's new value, or none to drop it.
+template <typename Map>
+void RemapAdvanced(Map map) {
+  std::set<EditorKey> next;
+  for (const EditorKey& key : g_advanced)
+    if (const std::optional<EditorKey> moved = map(key)) next.insert(*moved);
+  g_advanced.swap(next);
+}
+
+// An index among siblings after inserting (delta +1) or removing (delta -1) at `at`.
+std::optional<int> Shifted(int value, int at, int delta) {
+  if (delta < 0 && value == at) return std::nullopt;
+  return value >= at && (delta > 0 || value > at) ? value + delta : value;
+}
+
+void RegionInserted(int group, int at) {
+  RemapAdvanced([&](EditorKey key) -> std::optional<EditorKey> {
+    auto [profile, g, r] = key;
+    if (profile == g_editedProfile && g == group && r >= 0) r = *Shifted(r, at, +1);
+    return EditorKey{profile, g, r};
+  });
+}
+
+void RegionRemoved(int group, int at) {
+  RemapAdvanced([&](EditorKey key) -> std::optional<EditorKey> {
+    auto [profile, g, r] = key;
+    if (profile != g_editedProfile || g != group || r < 0) return key;
+    const std::optional<int> moved = Shifted(r, at, -1);
+    if (!moved) return std::nullopt;
+    return EditorKey{profile, g, *moved};
+  });
+}
+
+void GroupInserted(int at) {
+  RemapAdvanced([&](EditorKey key) -> std::optional<EditorKey> {
+    auto [profile, g, r] = key;
+    if (profile == g_editedProfile && g >= 0) g = *Shifted(g, at, +1);
+    return EditorKey{profile, g, r};
+  });
+}
+
+void GroupRemoved(int at) {
+  RemapAdvanced([&](EditorKey key) -> std::optional<EditorKey> {
+    auto [profile, g, r] = key;
+    if (profile != g_editedProfile || g < 0) return key;
+    const std::optional<int> moved = Shifted(g, at, -1);
+    if (!moved) return std::nullopt;
+    return EditorKey{profile, *moved, r};
+  });
+}
+
+void ProfileRemoved(int at) {
+  RemapAdvanced([&](EditorKey key) -> std::optional<EditorKey> {
+    const std::optional<int> moved = Shifted(std::get<0>(key), at, -1);
+    if (!moved) return std::nullopt;
+    return EditorKey{*moved, std::get<1>(key), std::get<2>(key)};
+  });
+}
+
+bool Advanced(int group, int region) {
+  return g_advanced.contains({g_editedProfile, group, region});
+}
+
+void SetAdvanced(int group, int region, bool advanced) {
+  if (advanced)
+    g_advanced.insert({g_editedProfile, group, region});
+  else
+    g_advanced.erase({g_editedProfile, group, region});
+}
+
+// The Simple / Advanced switch; true when Advanced is shown.
+bool EditorModeRow(int group, int region) {
+  static constexpr const char* kLabels[] = {"Simple", "Advanced"};
+  static constexpr const char* kIcons[] = {icon::kPreset, icon::kAdvanced};
+  static constexpr const char* kTips[] = {
+      "A few plain controls over the same values.",
+      "Every value of the shape and the motion."};
+  RowLabel("Editor");
+  int mode = Advanced(group, region) ? 1 : 0;
+  if (Segmented("editor", &mode, 2, kLabels, kIcons, kTips)) SetAdvanced(group, region, mode == 1);
+  return mode == 1;
+}
 
 // Changes to the lists are applied after the widgets, so no index moves while they draw.
 enum class Edit { kNone, kAddGroup, kDuplicateGroup, kDeleteGroup, kAddRegion, kDuplicateRegion,
@@ -89,22 +193,25 @@ const std::vector<std::string>& SkeletonBones() {
   return g_bones;
 }
 
-// A combo of the reference actor's bones with a filter; true when `bone` changed.
-bool BonePicker(std::string& bone) {
-  static char filter[64] = {};
+std::string Lower(std::string text) {
+  for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+  return text;
+}
+
+// A combo of the reference actor's bones with a filter, filling the row; true when `bone`
+// changed.
+bool BonePicker(const char* id, std::string& bone) {
+  static char filter[kNameCapacity] = {};
   bool changed = false;
-  if (ImGui::BeginCombo("Bone", bone.c_str(), ImGuiComboFlags_HeightLarge)) {
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##filter", "filter", filter, sizeof filter);
+  if (ImGui::BeginCombo(id, bone.c_str(), ImGuiComboFlags_HeightLarge)) {
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputTextWithHint("##filter", Label(icon::kBone, "filter").c_str(), filter, sizeof filter);
     const std::vector<std::string>& bones = SkeletonBones();
-    if (bones.empty()) ImGui::TextDisabled("No actor with this skeleton nearby: no bones to list.");
+    if (bones.empty()) Hint("No actor with this skeleton nearby: no bones to list.");
+    const std::string needle = Lower(filter);
     for (const std::string& name : bones) {
-      if (filter[0]) {
-        std::string lower = name, needle = filter;
-        for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-        for (char& c : needle) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (lower.find(needle) == std::string::npos) continue;
-      }
+      if (!needle.empty() && Lower(name).find(needle) == std::string::npos) continue;
       if (ImGui::Selectable(name.c_str(), name == bone)) {
         bone = name;
         changed = true;
@@ -136,20 +243,25 @@ int LateralAxis(const std::string& boneA, const std::string& boneB) {
 }
 
 // Copies a region to the other side, mirrored across the axis the skeleton shows; an existing
-// region on the counterpart bone is overwritten (its name kept).
-void MirrorRegion(world::GroupDef& group, int index) {
+// region on the counterpart bone is overwritten (its name kept). Returns the counterpart's
+// index and whether it was inserted (-1: the bone has no other side).
+int MirrorRegion(world::GroupDef& group, int index, bool& inserted) {
+  inserted = false;
   const world::RegionDef& source = group.regions[size_t(index)];
-  if (world::OtherSide(source.bone).empty()) return;
+  if (world::OtherSide(source.bone).empty()) return -1;
   const world::RegionDef mirrored =
       world::Mirrored(source, LateralAxis(source.bone, world::OtherSide(source.bone)));
-  for (world::RegionDef& existing : group.regions)
-    if (existing.bone == mirrored.bone) {
-      const std::string keep = existing.name;
-      existing = mirrored;
-      existing.name = keep;
-      return;
-    }
+  for (size_t i = 0; i < group.regions.size(); ++i) {
+    world::RegionDef& existing = group.regions[i];
+    if (existing.bone != mirrored.bone) continue;
+    const std::string keep = existing.name;
+    existing = mirrored;
+    existing.name = keep;
+    return int(i);
+  }
   group.regions.insert(group.regions.begin() + index + 1, mirrored);
+  inserted = true;
+  return index + 1;
 }
 
 void ApplyPending(world::Profile& profile) {
@@ -165,6 +277,8 @@ void ApplyPending(world::Profile& profile) {
       world::GroupDef group;
       group.name = "Group " + std::to_string(groups.size() + 1);
       groups.push_back(group);
+      g_selectedGroup = int(groups.size()) - 1;
+      g_selectedRegion = -1;
       break;
     }
     case Edit::kDuplicateGroup:
@@ -172,10 +286,18 @@ void ApplyPending(world::Profile& profile) {
         world::GroupDef copy = groups[size_t(edit.group)];
         copy.name += " copy";
         groups.insert(groups.begin() + edit.group + 1, copy);
+        GroupInserted(edit.group + 1);
+        for (int r = 0; r < int(copy.regions.size()); ++r)
+          if (Advanced(edit.group, r)) SetAdvanced(edit.group + 1, r, true);
+        g_selectedGroup = edit.group + 1;
+        g_selectedRegion = -1;
       }
       break;
     case Edit::kDeleteGroup:
-      if (groupOk) groups.erase(groups.begin() + edit.group);
+      if (groupOk) {
+        groups.erase(groups.begin() + edit.group);
+        GroupRemoved(edit.group);
+      }
       g_selectedGroup = g_selectedRegion = -1;
       break;
     case Edit::kAddRegion:
@@ -194,40 +316,42 @@ void ApplyPending(world::Profile& profile) {
         world::RegionDef copy = regions[size_t(edit.region)];
         copy.name += " copy";
         regions.insert(regions.begin() + edit.region + 1, copy);
+        RegionInserted(edit.group, edit.region + 1);
+        SetAdvanced(edit.group, edit.region + 1, Advanced(edit.group, edit.region));
+        g_selectedGroup = edit.group;
+        g_selectedRegion = edit.region + 1;
       }
       break;
     case Edit::kMirrorRegion:
-      if (regionOk) MirrorRegion(groups[size_t(edit.group)], edit.region);
+      if (regionOk) {
+        bool inserted = false;
+        const int counterpart = MirrorRegion(groups[size_t(edit.group)], edit.region, inserted);
+        if (counterpart >= 0) {
+          if (inserted) RegionInserted(edit.group, counterpart);
+          SetAdvanced(edit.group, counterpart, Advanced(edit.group, edit.region));
+          g_selectedGroup = edit.group;
+          g_selectedRegion = counterpart;
+        }
+      }
       break;
     case Edit::kDeleteRegion:
       if (regionOk) {
         auto& regions = groups[size_t(edit.group)].regions;
         regions.erase(regions.begin() + edit.region);
+        RegionRemoved(edit.group, edit.region);
       }
-      g_selectedGroup = g_selectedRegion = -1;
+      g_selectedGroup = edit.group;
+      g_selectedRegion = -1;
       break;
     case Edit::kNone: break;
   }
   world::ProfileChanged();
 }
 
-// A delete button that asks once more; true on the second press.
-bool DeleteButton(int group, int region) {
-  const bool armed = g_armedGroup == group && g_armedRegion == region;
-  if (ImGui::SmallButton(armed ? "Really delete?" : "Delete")) {
-    if (armed) {
-      g_armedGroup = -1, g_armedRegion = -2;
-      return true;
-    }
-    g_armedGroup = group, g_armedRegion = region;
-  }
-  return false;
-}
-
-bool InputName(const char* label, std::string& name) {
-  char buffer[64];
+bool InputName(const char* id, std::string& name) {
+  char buffer[kNameCapacity];
   std::snprintf(buffer, sizeof buffer, "%s", name.c_str());
-  if (!ImGui::InputText(label, buffer, sizeof buffer)) return false;
+  if (!ImGui::InputText(id, buffer, sizeof buffer)) return false;
   name = buffer;
   return true;
 }
@@ -272,216 +396,419 @@ void DrawRegion(ImDrawList* list, const float rows[3][4], const world::RegionSta
   }
 }
 
-template <typename T>
-bool Drag3(const char* label, T& v, float speed, float min, float max, const char* format) {
-  return ImGui::DragFloat3(label, &v.x, speed, min, max, format);
+// --- Editors: Advanced (every field) and Simple (DESIGN.md §7), over the same values ----------
+
+constexpr char kInflateHelp[] =
+    "Above 0 pushes the surface out from the centre, below 0 pulls it in; the push peaks at "
+    "about 0.4 x inflate x radius, part-way out. Static: the movement adds on top. Ctrl+click "
+    "to type any value.";
+constexpr char kFirmnessHelp[] = "How fast it springs back. Higher is firmer.";
+constexpr char kBounceHelp[] =
+    "How long it keeps swinging: 0 stops without a swing, 100% swings longest.";
+
+void DynamicsAdvanced(soft::Dynamics& d) {
+  SliderRow("Frequency", &d.frequency, kMinFrequency, kMaxFrequency, "%.2f Hz", kFirmnessHelp);
+  SliderRow("Damping ratio", &d.damping, 0.0f, kMaxDampingRatio, "%.2f",
+            "1 stops without swinging; lower swings longer.");
+  SliderRow("Inertia", &d.inertia, 0.0f, 2.0f, "%.2f",
+            "How much of the body's acceleration it feels.");
+  SliderRow("Rotation", &d.rotation, 0.0f, 2.0f, "%.2f",
+            "How much of the bone's turning it feels, at the lever.");
+  Drag3Row("Lever", &d.lever.x, 0.05f, -20, 20, "%.1f",
+           "Where the mass reaches from the bone, in units: turning swings it out.");
+  SliderRow("Gravity", &d.gravity, 0.0f, 2.0f, "%.2f",
+            "Extra sag under gravity (the meshes already rest in their sagging shape).");
+  Drag3Row("Limit", &d.limit.x, 0.05f, kMinLimit, kMaxLimit, "%.1f",
+           "The largest offset along the bone's axes, in units.");
+  SliderRow("Smoothing", &d.smoothing, 0.0f, 0.1f, "%.3f s",
+            "Smooths the measured acceleration over this time (hides animation noise).");
 }
 
-void DynamicsEditor(soft::Dynamics& d) {
-  ImGui::SliderFloat("Frequency (Hz)", &d.frequency, 0.3f, 12.0f, "%.2f");
-  ImGui::SetItemTooltip("How fast it springs back. Higher is firmer.");
-  ImGui::SliderFloat("Damping ratio", &d.damping, 0.0f, 1.5f, "%.2f");
-  ImGui::SetItemTooltip("1 stops without swinging; lower swings longer.");
-  ImGui::SliderFloat("Inertia", &d.inertia, 0.0f, 2.0f, "%.2f");
-  ImGui::SetItemTooltip("How much of the body's acceleration the region feels.");
-  ImGui::SliderFloat("Rotation", &d.rotation, 0.0f, 2.0f, "%.2f");
-  Drag3("Lever (units)", d.lever, 0.05f, -20, 20, "%.1f");
-  ImGui::SetItemTooltip("Where the mass reaches from the bone: turning swings it out.");
-  ImGui::SliderFloat("Gravity", &d.gravity, 0.0f, 2.0f, "%.2f");
-  ImGui::SetItemTooltip("Extra sag under gravity (the meshes already rest in their sagging shape).");
-  Drag3("Limit (units)", d.limit, 0.05f, 0.1f, 30, "%.1f");
-  ImGui::SliderFloat("Smoothing (s)", &d.smoothing, 0.0f, 0.1f, "%.3f");
+void ShapeAdvanced(world::RegionDef& region) {
+  soft::Shape& s = region.shape;
+  Drag3Row("Centre", &s.centre.x, 0.05f, -30, 30, "%.2f", "From the bone's origin, in units.");
+  Drag3Row("Rotation", &s.rotationDegrees.x, 0.5f, -180, 180, "%.0f°", "About X, then Y, then Z.");
+  Drag3Row("Radii", &s.radii.x, 0.05f, kMinRadius, kMaxRadius, "%.2f", "Along its own axes, in units.");
+  SliderRow("Strength", &s.strength, 0.0f, kMaxStrength, "%.2f", "Multiplies the movement.");
+  SliderRow("Falloff", &s.falloff, 0.2f, 6.0f, "%.2f",
+            "1 is soft, higher keeps the movement near the centre.");
+  SliderRow("Inflate", &s.inflate, -kMaxInflate, kMaxInflate, "%.2f", kInflateHelp);
+  if (ToggleRow("Parent bone's axes", &region.parentAxes,
+                "Centre and rotation along the parent bone's axes, so mirrored bones share "
+                "forward. Off: along this bone's own axes."))
+    world::ProfileChanged();
 }
 
-void ShapeEditor(soft::Shape& s) {
-  Drag3("Centre", s.centre, 0.05f, -30, 30, "%.2f");
-  Drag3("Rotation (deg)", s.rotationDegrees, 0.5f, -180, 180, "%.0f");
-  Drag3("Radii", s.radii, 0.05f, kMinRadius, kMaxRadius, "%.2f");
-  ImGui::SliderFloat("Strength", &s.strength, 0.0f, 2.0f, "%.2f");
-  ImGui::SliderFloat("Falloff", &s.falloff, 0.2f, 6.0f, "%.2f");
-  ImGui::SetItemTooltip("1 is soft, higher keeps the movement near the centre.");
-  ImGui::SliderFloat("Inflate", &s.inflate, -kMaxInflate, kMaxInflate, "%.2f");
-  ImGui::SetItemTooltip("Above 0 pushes the surface out from the centre, below 0 pulls it in; "
-                        "the push peaks at about 0.4 x inflate x radius, part-way out. Static: "
-                        "the movement adds on top. Ctrl+click to type any value.");
+void ShapeSimple(soft::Shape& s) {
+  float size = world::SizeOf(s.radii);
+  if (SliderRow("Size", &size, kMinRadius, kMaxRadius, "%.1f units",
+                "The largest radius; the others keep their proportion."))
+    world::SetSize(s.radii, std::max(size, kMinRadius));
+  float amount = s.strength * kPercent;
+  if (SliderRow("Amount", &amount, 0.0f, kMaxStrength * kPercent, "%.0f%%",
+                "How much of the motion reaches the mesh."))
+    s.strength = amount / kPercent;
+  SliderRow("Inflate", &s.inflate, -kMaxInflate, kMaxInflate, "%.2f", kInflateHelp);
 }
 
-}  // namespace
+// Firmness and bounce, shared by ellipsoids and weapons.
+void MotionSimple(soft::Dynamics& d) {
+  SliderRow("Firmness", &d.frequency, kMinFrequency, kMaxFrequency, "%.1f Hz", kFirmnessHelp);
+  float bounce = world::BounceOf(d.damping) * kPercent;
+  if (SliderRow("Bounce", &bounce, 0.0f, kPercent, "%.0f%%", kBounceHelp))
+    d.damping = world::DampingFor(bounce / kPercent);
+}
+
+void PresetRow(soft::Dynamics& d) {
+  RowLabel("Preset", "Sets firmness and bounce; everything else stays.");
+  for (const world::Preset& preset : world::kPresets) {
+    const bool current = world::Matches(preset, d);
+    if (&preset != &world::kPresets[0]) ImGui::SameLine();
+    if (current) {
+      ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccent);
+      ImGui::PushStyleColor(ImGuiCol_Text, kOnAccent);
+    }
+    if (ImGui::Button(preset.name)) world::Apply(preset, d);
+    if (current) ImGui::PopStyleColor(3);
+    HelpTooltip(preset.description);
+  }
+}
+
+void DynamicsSimple(soft::Dynamics& d) {
+  PresetRow(d);
+  MotionSimple(d);
+  float limit = world::SizeOf(d.limit);
+  if (SliderRow("Movement limit", &limit, kMinLimit, kMaxLimit, "%.1f units",
+                "How far it may move from rest at most; the axes keep their proportion."))
+    world::SetSize(d.limit, std::max(limit, kMinLimit));
+}
+
+// --- Body page --------------------------------------------------------------------------------
+
+bool BuiltIn(const world::Profile& profile) {
+  return world::NormalizeSkeleton(profile.skeleton) == world::NormalizeSkeleton(world::kDefaultSkeleton);
+}
+
+std::string ProfileLabel(const world::Profile& profile) {
+  return Label(BuiltIn(profile) ? icon::kHuman : icon::kCreature, profile.name.c_str());
+}
+
+// Which ellipsoid the tree and the inspector show: kept valid, and the first one when none is
+// (an empty inspector says little).
+void ValidateSelection(const world::Profile& profile) {
+  const int groups = int(profile.groups.size());
+  if (g_selectedGroup >= groups) g_selectedGroup = g_selectedRegion = -1;
+  if (g_selectedGroup < 0 && groups > 0) {
+    g_selectedGroup = 0;
+    g_selectedRegion = profile.groups[0].regions.empty() ? -1 : 0;
+  }
+  if (g_selectedGroup >= 0 && g_selectedRegion >= int(profile.groups[size_t(g_selectedGroup)].regions.size()))
+    g_selectedRegion = -1;
+}
+
+// A dim note drawn after the last tree node's label (the node spans the row, so SameLine
+// would land past its end).
+void TreeNote(const char* label, const char* note) {
+  const ImVec2 min = ImGui::GetItemRectMin();
+  const float x = min.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label).x +
+                  ImGui::GetStyle().ItemSpacing.x;
+  const float y = min.y + (ImGui::GetItemRectSize().y - ImGui::GetFontSize()) * 0.5f;
+  ImGui::GetWindowDrawList()->AddText(ImVec2(x, y), Colour(kTextDim), note);
+}
+
+void Tree(world::Profile& profile) {
+  const ImGuiTreeNodeFlags base = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
+  for (int g = 0; g < int(profile.groups.size()); ++g) {
+    const world::GroupDef& group = profile.groups[size_t(g)];
+    ImGui::PushID(g);
+    if (!group.enabled) ImGui::PushStyleColor(ImGuiCol_Text, kTextDim);
+    const std::string label = Label(icon::kGroup, group.name.c_str());
+    ImGuiTreeNodeFlags flags = base | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
+    if (g == g_selectedGroup && g_selectedRegion < 0) flags |= ImGuiTreeNodeFlags_Selected;
+    const bool open = ImGui::TreeNodeEx("group", flags, "%s", label.c_str());
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) g_selectedGroup = g, g_selectedRegion = -1;
+    char count[16];
+    std::snprintf(count, sizeof count, "%zu", group.regions.size());
+    TreeNote(label.c_str(), count);
+    if (open) {
+      for (int r = 0; r < int(group.regions.size()); ++r) {
+        const world::RegionDef& region = group.regions[size_t(r)];
+        ImGui::PushID(r);
+        const std::string name = Label(icon::kEllipsoid, region.name.c_str());
+        ImGuiTreeNodeFlags leaf = base | ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        if (g == g_selectedGroup && r == g_selectedRegion) leaf |= ImGuiTreeNodeFlags_Selected;
+        ImGui::TreeNodeEx("region", leaf, "%s", name.c_str());
+        if (ImGui::IsItemClicked()) g_selectedGroup = g, g_selectedRegion = r;
+        HelpTooltip(region.simulate ? region.bone.c_str() : (region.bone + ", shape only").c_str());
+        TreeNote(name.c_str(), region.bone.c_str());
+        ImGui::PopID();
+      }
+      ImGui::TreePop();
+    }
+    if (!group.enabled) ImGui::PopStyleColor();
+    ImGui::PopID();
+  }
+  if (profile.groups.empty()) Hint("No groups yet.");
+  ImGui::Spacing();
+  if (ImGui::Button(Label(icon::kAdd, "Add group").c_str())) g_pending = {Edit::kAddGroup};
+  HelpTooltip("Groups switch together and can be limited to women or men.");
+}
+
+void GroupInspector(world::GroupDef& group, int g) {
+  Section("Group");
+  RowLabel("Name");
+  InputName("##name", group.name);
+  if (ToggleRow("Enabled", &group.enabled, "Off: none of its ellipsoids are used.")) world::ProfileChanged();
+  static constexpr const char* kWho[] = {"Everyone", "Women", "Men"};
+  RowLabel("Who", "Which actors get this group.");
+  int sex = int(group.sex);
+  if (Segmented("who", &sex, 3, kWho)) {
+    group.sex = world::Sex(sex);
+    world::ProfileChanged();
+  }
+  ImGui::Spacing();
+  if (ImGui::Button(Label(icon::kAdd, "Add ellipsoid").c_str())) g_pending = {Edit::kAddRegion, g};
+  ImGui::SameLine();
+  if (ImGui::Button(Label(icon::kDuplicate, "Duplicate").c_str())) g_pending = {Edit::kDuplicateGroup, g};
+  ImGui::SameLine();
+  if (ConfirmButton(icon::kDelete, "Delete", "Deletes the group and its ellipsoids."))
+    g_pending = {Edit::kDeleteGroup, g};
+}
+
+void RegionInspector(world::RegionDef& region, int g, int r) {
+  const ImGuiStyle& style = ImGui::GetStyle();
+  // name, then duplicate, mirror and delete at the end of the line
+  const float button = ImGui::GetFrameHeight();
+  const float confirm = std::max(ImGui::CalcTextSize(Label(icon::kDelete, "Delete").c_str()).x,
+                                 ImGui::CalcTextSize(Label(icon::kDelete, "Really?").c_str()).x) +
+                        style.FramePadding.x * 2;
+  const float buttons = IconsLoaded()
+                            ? button * 2 + confirm + style.ItemSpacing.x * 3
+                            : ImGui::CalcTextSize("Duplicate Copy to other side").x +
+                                  style.FramePadding.x * 4 + confirm + style.ItemSpacing.x * 3;
+  ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - buttons, button * 4));
+  InputName("##name", region.name);
+  ImGui::SameLine();
+  if (IconButton(icon::kDuplicate, "Duplicate", "Duplicate this ellipsoid."))
+    g_pending = {Edit::kDuplicateRegion, g, r};
+  ImGui::SameLine();
+  const std::string otherSide = world::OtherSide(region.bone);
+  ImGui::BeginDisabled(otherSide.empty());
+  const std::string mirrorTip = otherSide.empty()
+                                    ? std::string("The bone's name has no left/right counterpart.")
+                                    : "Mirrors this ellipsoid onto " + otherSide + " (replaces it if present).";
+  if (IconButton(icon::kMirror, "Copy to other side", mirrorTip.c_str())) g_pending = {Edit::kMirrorRegion, g, r};
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ConfirmButton(icon::kDelete, "Delete", "Deletes this ellipsoid.")) g_pending = {Edit::kDeleteRegion, g, r};
+
+  RowLabel("Bone", "The bone it moves with. The list is the nearest actor's skeleton.");
+  if (BonePicker("##bone", region.bone)) world::ProfileChanged();
+  if (ToggleRow("Moves", &region.simulate, "Off: shape only (inflate or deflate); it does not move."))
+    world::ProfileChanged();
+  const bool advanced = EditorModeRow(g, r);
+
+  Section("Shape");
+  if (advanced)
+    ShapeAdvanced(region);
+  else
+    ShapeSimple(region.shape);
+  if (!region.simulate) return;
+  Section("Motion");
+  if (advanced)
+    DynamicsAdvanced(region.dynamics);
+  else
+    DynamicsSimple(region.dynamics);
+}
 
 // The profile picker: which skeleton's profile the editor shows, new profiles for skeletons
 // nearby that have none, and deleting one (the human one stays). Returns the edited profile.
 world::Profile& ProfilePicker() {
   std::vector<world::Profile>& profiles = world::Profiles();
   g_editedProfile = std::clamp(g_editedProfile, 0, int(profiles.size()) - 1);
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-  if (ImGui::BeginCombo("Profile", profiles[size_t(g_editedProfile)].name.c_str())) {
-    for (int i = 0; i < int(profiles.size()); ++i)
-      if (ImGui::Selectable(profiles[size_t(i)].name.c_str(), i == g_editedProfile)) {
+  const float em = ImGui::GetFontSize();
+  RowLabel("Profile", "Each skeleton has its own profile; actors with no profile stay vanilla.");
+  ImGui::SetNextItemWidth(em * kProfileComboEm);
+  if (ImGui::BeginCombo("##profile", ProfileLabel(profiles[size_t(g_editedProfile)]).c_str())) {
+    for (int i = 0; i < int(profiles.size()); ++i) {
+      ImGui::PushID(i);
+      if (ImGui::Selectable(ProfileLabel(profiles[size_t(i)]).c_str(), i == g_editedProfile)) {
         g_editedProfile = i;
         g_selectedGroup = g_selectedRegion = -1;
       }
+      HelpTooltip(profiles[size_t(i)].skeleton.c_str());
+      ImGui::PopID();
+    }
     ImGui::EndCombo();
   }
-  ImGui::SetItemTooltip("%s", profiles[size_t(g_editedProfile)].skeleton.c_str());
+  HelpTooltip(profiles[size_t(g_editedProfile)].skeleton.c_str());
   ImGui::SameLine();
   const std::vector<world::UnmatchedSkeleton>& unmatched = world::Unmatched();
   ImGui::BeginDisabled(unmatched.empty());
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-  if (ImGui::BeginCombo("##new", "New profile for...")) {
+  ImGui::SetNextItemWidth(em * kProfileComboEm);
+  if (ImGui::BeginCombo("##new", Label(icon::kAdd, "New profile for...").c_str(),
+                        ImGuiComboFlags_HeightLarge)) {
     for (const world::UnmatchedSkeleton& skeleton : unmatched) {
       char label[256];
       std::snprintf(label, sizeof label, "%s: %s, %.0f units away (%d nearby)",
                     world::ProfileNameFor(skeleton.skeleton).c_str(),
                     skeleton.example.empty() ? "(no name)" : skeleton.example.c_str(),
                     skeleton.distance, skeleton.actors);
-      if (ImGui::Selectable(label)) {
+      if (ImGui::Selectable(Label(icon::kCreature, label).c_str())) {
         profiles.push_back(world::NewProfile(skeleton.skeleton));
         g_editedProfile = int(profiles.size()) - 1;
         g_selectedGroup = g_selectedRegion = -1;
         world::ProfileChanged();
       }
-      ImGui::SetItemTooltip("%s", skeleton.skeleton.c_str());
+      HelpTooltip(skeleton.skeleton.c_str());
     }
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip(unmatched.empty() ? "Every skeleton nearby already has a profile."
-                                          : "Skeletons of actors nearby that have no profile.");
-  const bool builtIn = world::NormalizeSkeleton(profiles[size_t(g_editedProfile)].skeleton) ==
-                       world::NormalizeSkeleton(world::kDefaultSkeleton);
-  if (!builtIn) {
+  HelpTooltip(unmatched.empty() ? "Every skeleton nearby already has a profile."
+                                : "Skeletons of actors nearby that have no profile.");
+  if (!BuiltIn(profiles[size_t(g_editedProfile)])) {
     ImGui::SameLine();
-    if (ImGui::SmallButton(g_armedProfile ? "Really delete profile?" : "Delete profile")) {
-      if (g_armedProfile) {
-        profiles.erase(profiles.begin() + g_editedProfile);
-        g_editedProfile = 0;
-        g_selectedGroup = g_selectedRegion = -1;
-        world::ProfileChanged();
-      }
-      g_armedProfile = !g_armedProfile;
+    ImGui::PushID(g_editedProfile);
+    if (ConfirmButton(icon::kDelete, "Delete profile", "Deletes this profile: its actors stay vanilla.")) {
+      profiles.erase(profiles.begin() + g_editedProfile);
+      ProfileRemoved(g_editedProfile);
+      g_editedProfile = 0;
+      g_selectedGroup = g_selectedRegion = -1;
+      world::ProfileChanged();
     }
+    ImGui::PopID();
   }
   return profiles[size_t(g_editedProfile)];
 }
 
-void PhysicsTab() {
-  world::Settings& settings = world::ActiveSettings();
-  const world::Stats& stats = world::LastStats();
+}  // namespace
 
-  ImGui::Checkbox("Simulation", &settings.enabled);
-  ImGui::SameLine();
-  ImGui::Checkbox("Debug view", &g_debugView);
-  ImGui::SetItemTooltip("Draws each region's ellipsoid, its rest centre and how far it moved.");
-  ImGui::TextDisabled("%d actors, %d regions, %d substeps, %.0f µs, frame %.1f ms", stats.actors,
-                      stats.regions, stats.substeps, stats.cpuMicroseconds, stats.seconds * 1000);
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-  ImGui::SliderInt("Max actors", &settings.maxActors, 0, 64);
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-  ImGui::SliderFloat("Distance", &settings.maxDistance, 256, 16384, "%.0f");
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-  ImGui::SliderFloat("Time scale", &settings.timeScale, 0.0f, 2.0f, "%.2f");
-
-  ImGui::SeparatorText("Try it");
-  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-  ImGui::SliderFloat("Kick speed", &g_kickSpeed, 10, 600, "%.0f u/s");
-  if (ImGui::Button("Kick up")) world::Kick(0, {0, 0, g_kickSpeed});
-  ImGui::SameLine();
-  if (ImGui::Button("Kick sideways")) world::Kick(0, {g_kickSpeed, 0, 0});
-  ImGui::SameLine();
-  if (ImGui::Button("Kick forward")) world::Kick(0, {0, g_kickSpeed, 0});
-
-  ImGui::SeparatorText("Regions");
+void BodyPage() {
+  g_bodyPageFrame = ImGui::GetFrameCount();
+  Heading(icon::kBody, "Body");
   world::Profile& profile = ProfilePicker();
-  if (ImGui::SmallButton("Add group")) g_pending = {Edit::kAddGroup};
-  ImGui::SetItemTooltip("Groups switch together and can be limited to women or men.");
-  for (int g = 0; g < int(profile.groups.size()); ++g) {
-    world::GroupDef& group = profile.groups[size_t(g)];
-    ImGui::PushID(g);
-    char header[96];
-    std::snprintf(header, sizeof header, "%s (%zu)###group", group.name.c_str(), group.regions.size());
-    if (ImGui::CollapsingHeader(header)) {
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-      InputName("Name##group", group.name);
-      ImGui::SameLine();
-      if (ImGui::Checkbox("Enabled", &group.enabled)) world::ProfileChanged();
-      ImGui::SameLine();
-      int sex = int(group.sex);
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
-      if (ImGui::Combo("Who", &sex, "everyone\0women\0men\0")) {
-        group.sex = world::Sex(sex);
-        world::ProfileChanged();
-      }
-      if (ImGui::SmallButton("Add ellipsoid")) g_pending = {Edit::kAddRegion, g};
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Duplicate group")) g_pending = {Edit::kDuplicateGroup, g};
-      ImGui::SameLine();
-      if (DeleteButton(g, -1)) g_pending = {Edit::kDeleteGroup, g};
-      for (int r = 0; r < int(group.regions.size()); ++r) {
-        world::RegionDef& region = group.regions[size_t(r)];
-        ImGui::PushID(r);
-        const bool open = ImGui::TreeNode("region", "%s (%s)%s", region.name.c_str(),
-                                          region.bone.c_str(), region.simulate ? "" : ", shape only");
-        if (ImGui::IsItemToggledOpen() || ImGui::IsItemHovered()) g_selectedGroup = g, g_selectedRegion = r;
-        if (open) {
-          ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-          InputName("Name", region.name);
-          ImGui::SameLine();
-          ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-          if (BonePicker(region.bone)) world::ProfileChanged();
-          if (ImGui::Checkbox("Simulate", &region.simulate)) world::ProfileChanged();
-          ImGui::SetItemTooltip("Off: shape only (inflate / deflate), it does not move.");
-          ImGui::SameLine();
-          if (ImGui::Checkbox("Parent bone's axes", &region.parentAxes)) world::ProfileChanged();
-          ImGui::SetItemTooltip(
-              "Centre and rotation along the parent bone's axes, so mirrored bones share "
-              "forward. Off: along this bone's own axes.");
-          ShapeEditor(region.shape);
-          if (region.simulate) {
-            ImGui::Spacing();
-            DynamicsEditor(region.dynamics);
-          }
-          if (ImGui::SmallButton("Duplicate")) g_pending = {Edit::kDuplicateRegion, g, r};
-          ImGui::SameLine();
-          const bool hasOtherSide = !world::OtherSide(region.bone).empty();
-          ImGui::BeginDisabled(!hasOtherSide);
-          if (ImGui::SmallButton("Copy to other side")) g_pending = {Edit::kMirrorRegion, g, r};
-          ImGui::EndDisabled();
-          ImGui::SetItemTooltip(hasOtherSide
-                                    ? "Mirrors this ellipsoid onto %s (replaces it if present)."
-                                    : "The bone's name has no left/right counterpart.",
-                                world::OtherSide(region.bone).c_str());
-          ImGui::SameLine();
-          if (DeleteButton(g, r)) g_pending = {Edit::kDeleteRegion, g, r};
-          if (ImGui::IsWindowFocused() && ImGui::IsAnyItemActive()) g_selectedGroup = g, g_selectedRegion = r;
-          ImGui::TreePop();
-        }
-        ImGui::PopID();
-      }
+  ValidateSelection(profile);
+  RowLabel("Show ellipsoids", "Draws each ellipsoid on the actors, the selected one brighter.");
+  Toggle("##show", &g_debugView);
+  ImGui::Spacing();
+
+  const float height = ImGui::GetContentRegionAvail().y;
+  if (BeginCard("tree", height, ImGui::GetFontSize() * kTreeEm)) Tree(profile);
+  EndCard();
+  ImGui::SameLine();
+  if (BeginCard("inspector", height)) {
+    ImGui::PushID(g_selectedGroup);
+    ImGui::PushID(g_selectedRegion);
+    if (g_selectedGroup < 0) {
+      Hint("Add a group, then add ellipsoids to it. Each ellipsoid follows a bone and moves the "
+           "meshes around it.");
+    } else {
+      world::GroupDef& group = profile.groups[size_t(g_selectedGroup)];
+      if (g_selectedRegion < 0)
+        GroupInspector(group, g_selectedGroup);
+      else
+        RegionInspector(group.regions[size_t(g_selectedRegion)], g_selectedGroup, g_selectedRegion);
     }
     ImGui::PopID();
-  }
-  if (ImGui::CollapsingHeader("Holstered weapon")) {
-    world::WeaponDef& weapon = profile.weapon;
-    ImGui::Checkbox("Enabled##weapon", &weapon.enabled);
-    ImGui::SameLine();
-    ImGui::Checkbox("Melee", &weapon.melee);
-    ImGui::SameLine();
-    ImGui::Checkbox("Unarmed", &weapon.unarmed);
-    ImGui::SetItemTooltip("Fist weapons spin about their grip: off by default.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Thrown", &weapon.thrown);
-    Drag3("Tip (model units)", weapon.tip, 0.1f, -60, 60, "%.1f");
-    ImGui::SetItemTooltip("The end that swings, in the weapon model's own frame.");
-    ImGui::SliderFloat("Max angle", &weapon.maxAngleDegrees, 0, 45, "%.0f°");
-    ImGui::PushID("weapon");
-    DynamicsEditor(weapon.dynamics);
     ImGui::PopID();
   }
+  EndCard();
 
   ApplyPending(profile);
+}
 
-  ImGui::SeparatorText("Live");
+// --- Weapons page -----------------------------------------------------------------------------
+
+void WeaponsPage() {
+  Heading(icon::kWeapon, "Weapons");
+  world::Profile& profile = ProfilePicker();
+  world::WeaponDef& weapon = profile.weapon;
+  Hint("A holstered weapon the actor carries swings a little as they move. Weapons holstered "
+       "on an arm or a hand never swing.");
+
+  Section("Which weapons");
+  ToggleRow("Sway", &weapon.enabled, "Off: holstered weapons stay still.");
+  ImGui::BeginDisabled(!weapon.enabled);
+  ToggleRow("Melee", &weapon.melee, "One- and two-handed melee weapons.");
+  ToggleRow("Unarmed", &weapon.unarmed, "Fist weapons spin about their grip: off by default.");
+  ToggleRow("Thrown", &weapon.thrown, "Grenades, mines and thrown weapons.");
+
+  Section("Motion");
+  ImGui::PushID("weapon");
+  const bool advanced = EditorModeRow(-1, -1);
+  SliderRow("Max angle", &weapon.maxAngleDegrees, 0, kMaxWeaponAngle, "%.0f°",
+            "How far the weapon may turn from its holstered pose.");
+  if (advanced) {
+    Drag3Row("Tip", &weapon.tip.x, 0.1f, -60, 60, "%.1f",
+             "The end that swings, in the weapon model's own frame (units).");
+    DynamicsAdvanced(weapon.dynamics);
+  } else {
+    MotionSimple(weapon.dynamics);
+  }
+  ImGui::PopID();
+  ImGui::EndDisabled();
+
+  Section("Now");
+  if (!ImGui::BeginTable("weapons", 4,
+                         ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                             ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
+    return;
+  ImGui::TableSetupColumn("Actor", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+  ImGui::TableSetupColumn("Weapon", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+  ImGui::TableSetupColumn("Holster", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+  ImGui::TableSetupColumn("Swing", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+  ImGui::TableHeadersRow();
+  int rows = 0;
+  for (const world::ActorState& actor : world::Actors()) {
+    if (actor.weapon.label.empty()) continue;
+    ++rows;
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::Text("%s%s", actor.player ? "> " : "", actor.name.empty() ? "(no name)" : actor.name.c_str());
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(actor.weapon.label.c_str());
+    HelpTooltip(actor.weapon.label.c_str());  // the column may cut it
+    ImGui::TableNextColumn();
+    ImGui::TextColored(actor.weapon.armHolster ? kTextDim : kText, "%s%s", actor.weapon.holsterName.c_str(),
+                       actor.weapon.armHolster ? " (arm)" : "");
+    ImGui::TableNextColumn();
+    if (actor.weapon.swinging)
+      ImGui::Text("%.1f°", actor.weapon.angleDegrees);
+    else
+      ImGui::TextColored(kTextDim, "still");
+  }
+  ImGui::EndTable();
+  if (!rows) Hint("No simulated actor carries a holstered weapon.");
+}
+
+// --- Debug page: the physics part --------------------------------------------------------------
+
+void DebugPhysics() {
+  world::Settings& settings = world::ActiveSettings();
+  Section("Physics");
+  ToggleRow("Show ellipsoids", &g_debugView,
+            "Draws each ellipsoid, its rest centre and how far it moved, on every simulated actor.");
+  bool frozen = settings.timeScale == 0;
+  if (ToggleRow("Freeze", &frozen, "Stops the simulation where it is (time scale 0); off restores it.")) {
+    if (frozen) {
+      g_frozenTimeScale = settings.timeScale > 0 ? settings.timeScale : 1.0f;
+      settings.timeScale = 0;
+    } else {
+      settings.timeScale = g_frozenTimeScale;
+    }
+  }
+  SliderRow("Kick speed", &g_kickSpeed, 10, 600, "%.0f units/s", "How hard the kick buttons push.");
+  RowLabel("Kick", "Pushes every simulated ellipsoid of every actor once.");
+  if (ImGui::Button(Label(icon::kKick, "Up").c_str())) world::Kick(0, {0, 0, g_kickSpeed});
+  ImGui::SameLine();
+  if (ImGui::Button(Label(icon::kKick, "Sideways").c_str())) world::Kick(0, {g_kickSpeed, 0, 0});
+  ImGui::SameLine();
+  if (ImGui::Button(Label(icon::kKick, "Forward").c_str())) world::Kick(0, {0, g_kickSpeed, 0});
+
+  Section("Live");
+  if (world::Actors().empty()) Hint("No actor is simulated.");
   for (const world::ActorState& actor : world::Actors()) {
     ImGui::Text("%s%s", actor.player ? "> " : "", actor.name.empty() ? "(no name)" : actor.name.c_str());
     for (const world::RegionState& region : actor.regions) {
@@ -489,23 +816,21 @@ void PhysicsTab() {
       if (!def) continue;  // edited this frame: rebound at the next update
       ImGui::SameLine();
       if (!region.bone) {
-        ImGui::TextDisabled("[%s: no bone]", def->bone.c_str());
+        ImGui::TextColored(kTextDim, "[%s: no bone]", def->bone.c_str());
         continue;
       }
       // offset (units) and the target's acceleration (units/s²): what drives the region
-      ImGui::TextDisabled("[%s %.2f, %.0f/s²]", def->name.c_str(), Length(region.localOffset),
-                          Length(region.lastStep.targetAcceleration));
+      ImGui::TextColored(kTextDim, "[%s %.2f, %.0f/s²]", def->name.c_str(), Length(region.localOffset),
+                         Length(region.lastStep.targetAcceleration));
     }
     if (actor.weapon.swinging) {
       ImGui::SameLine();
-      ImGui::TextDisabled("[weapon %.1f°]", actor.weapon.angleDegrees);
+      ImGui::TextColored(kTextDim, "[weapon %.1f°]", actor.weapon.angleDegrees);
     }
-    if (!actor.weapon.label.empty())
-      ImGui::TextDisabled("   %s, holster %s%s", actor.weapon.label.c_str(),
-                          actor.weapon.holsterName.c_str(),
-                          actor.weapon.armHolster ? " (arm: not swung)" : "");
   }
 }
+
+// --- Debug view --------------------------------------------------------------------------------
 
 void DrawDebugView() {
   if (!g_debugView) return;
@@ -514,7 +839,10 @@ void DrawDebugView() {
   // set it up for the first-person model's own field of view
   if (!world::FrameCamera(rows)) return;
   ImDrawList* list = ImGui::GetBackgroundDrawList();
-  const bool anySelected = world::FindDef(g_editedProfile, g_selectedGroup, g_selectedRegion) != nullptr;
+  // the selection is highlighted while the Body page shows (drawn last frame: this runs first)
+  const bool editing = g_bodyPageFrame >= ImGui::GetFrameCount() - 1;
+  const bool anySelected =
+      editing && world::FindDef(g_editedProfile, g_selectedGroup, g_selectedRegion) != nullptr;
   for (const world::ActorState& actor : world::Actors()) {
     for (const world::RegionState& region : actor.regions) {
       const world::RegionDef* def = world::FindDef(actor, region);
@@ -537,5 +865,16 @@ void DrawDebugView() {
 }
 
 void SetDebugView(bool on) { g_debugView = on; }
+
+bool SetEditorMode(const char* mode) {
+  const bool advanced = std::strcmp(mode, "advanced") == 0;
+  if (!advanced && std::strcmp(mode, "simple") != 0) return false;
+  const std::vector<world::Profile>& profiles = world::Profiles();
+  g_editedProfile = std::clamp(g_editedProfile, 0, int(profiles.size()) - 1);
+  ValidateSelection(profiles[size_t(g_editedProfile)]);
+  SetAdvanced(g_selectedGroup, g_selectedRegion, advanced);
+  SetAdvanced(-1, -1, advanced);
+  return true;
+}
 
 }  // namespace phys::ui

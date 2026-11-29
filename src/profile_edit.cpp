@@ -1,6 +1,8 @@
 #include "src/profile_edit.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 
 namespace phys::world {
@@ -42,6 +44,34 @@ void CompleteProfiles(std::vector<Profile>& profiles) {
   if (MatchProfile(profiles, kDefaultSkeleton) < 0) profiles.insert(profiles.begin(), DefaultProfile());
   for (Profile& profile : profiles)
     if (profile.name.empty()) profile.name = ProfileNameFor(profile.skeleton);
+}
+
+float BounceOf(float damping) {
+  return std::clamp((kCriticalDamping - damping) / (kCriticalDamping - kMinDamping), 0.0f, 1.0f);
+}
+
+float DampingFor(float bounce) {
+  return kCriticalDamping - std::clamp(bounce, 0.0f, 1.0f) * (kCriticalDamping - kMinDamping);
+}
+
+float SizeOf(const Vec3& extents) { return std::max({extents.x, extents.y, extents.z}); }
+
+void SetSize(Vec3& extents, float size) {
+  const float current = SizeOf(extents);
+  if (!(current > 0) || !(size > 0)) return;
+  const float factor = size / current;
+  extents = {extents.x * factor, extents.y * factor, extents.z * factor};
+}
+
+void Apply(const Preset& preset, soft::Dynamics& dynamics) {
+  dynamics.frequency = preset.frequency;
+  dynamics.damping = preset.damping;
+}
+
+bool Matches(const Preset& preset, const soft::Dynamics& dynamics) {
+  constexpr float kTolerance = 0.005f;  // the sliders show two decimals
+  return std::fabs(dynamics.frequency - preset.frequency) < kTolerance &&
+         std::fabs(dynamics.damping - preset.damping) < kTolerance;
 }
 
 std::string OtherSide(const std::string& name) {

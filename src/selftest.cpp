@@ -240,6 +240,12 @@ void StartCommand(const std::string& line) {
       return Fail("profiles needs creature or human");
     }
     Done();
+  } else if (verb == "page") {
+    if (!ui::SetPage(arg.c_str())) return Fail("page: no such page: " + arg);
+    Done();
+  } else if (verb == "editmode") {
+    if (!ui::SetEditorMode(arg.c_str())) return Fail("editmode needs simple or advanced");
+    Done();
   } else if (verb == "debugview") {
     ui::SetDebugView(arg == "on");
     Done();

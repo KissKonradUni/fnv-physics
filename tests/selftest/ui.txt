@@ -1,0 +1,37 @@
+# M6: every menu page, for screenshots (layout, clipping, icons; the looks are the owner's).
+# A creature profile is made first, so the profile picker lists one.
+waitmenu
+dismiss
+load quicksave
+waitload
+dismiss
+con ToggleFirstPerson 0
+reach 16384
+wait 1000
+newprofile Bip01 Spine
+menu menu
+page body
+wait 300
+shot ui_body
+editmode advanced
+wait 300
+shot ui_body_advanced
+page weapons
+wait 300
+shot ui_weapons_advanced
+editmode simple
+wait 300
+shot ui_weapons
+page actors
+wait 300
+shot ui_actors
+page debug
+debugview on
+wait 300
+shot ui_debug
+debugview off
+page settings
+wait 300
+shot ui_settings
+menu off
+quit

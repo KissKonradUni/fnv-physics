@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 # Windows side: fnv_physics.dll, a 32-bit MSVC-ABI xNVSE plugin (cmake/clang-cl-x86.cmake).
-project(fnv_physics LANGUAGES C CXX)
+project(fnv_physics LANGUAGES C CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "the game is 32-bit: configure with -DCMAKE_TOOLCHAIN_FILE=cmake/clang-cl-x86.cmake")
@@ -56,6 +56,7 @@ add_library(fnv_physics SHARED
   src/profile_defaults.cpp
   src/profile_edit.cpp
   src/report.cpp
+  src/resources.rc
   src/scene.cpp
   src/screenshot.cpp
   src/selftest.cpp
@@ -64,6 +65,7 @@ add_library(fnv_physics SHARED
   src/store.cpp
   src/ui.cpp
   src/ui_physics.cpp
+  src/ui_widgets.cpp
   src/world.cpp)
 target_include_directories(fnv_physics PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_options(fnv_physics PRIVATE /W4 /Oy- -Wno-unused-parameter

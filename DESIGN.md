@@ -221,12 +221,22 @@ CEF) are rejected: heavy, and they run helper processes.
     **Actors**, **Debug** (debug view, kick, freeze, live per-actor numbers, timings),
     **Settings** (hotkey, UI scale, default input mode, actor cap, distance, time scale,
     global enable, reset to defaults).
-  - Body page: the profile picker on top ("Human (built-in skeleton)", creature profiles,
-    "New profile from selected actor"); then a tree of groups and ellipsoids on the left
-    and the inspector for the selection on the right.
+  - Body page: the profile picker on top (the human profile, creature profiles, "New profile
+    for..." with the skeletons nearby that have none) and a "Show ellipsoids" switch (the debug
+    view); then a tree of groups and ellipsoids on the left and the inspector for the selection
+    on the right. The first ellipsoid is selected when nothing is; the debug view highlights the
+    selection only while the Body page shows.
+  - Inspector, group: name, enabled, who (everyone / women / men), add ellipsoid, duplicate,
+    delete. Ellipsoid: name with duplicate, copy to the other side and delete at its end; bone,
+    "Moves" (off: shape only), and the Simple / Advanced switch.
+  - Weapons page: the edited profile's weapon sway (which weapon types, max angle; Simple:
+    firmness and bounce; Advanced: the tip and every dynamics field) and the actors' holstered
+    weapons this frame.
+  - Deleting asks once more on the same button ("Really?"), which disarms after 3 s.
 - **Simple and Advanced** in the inspector, Simple by default, switched per ellipsoid (the
   choice is UI state, not saved). Simple shows:
-  - Size (scales all radii together), Amount (strength), Inflate;
+  - Size (the largest radius; all radii scale together), Amount (strength, as a percentage),
+    Inflate;
   - Firmness (frequency), Bounce (damping ratio: bounce 0 is critical damping, 1 is
     damping 0.05; an overdamped value shows as 0), Movement limit (scales the limit box);
   - presets for the dynamics: Firm, Natural, Soft, Jiggly (frequency and damping only;
@@ -269,8 +279,8 @@ There is no world pause.
 **Contents:**
 
 - **Profiles:** skeleton → groups → ellipsoids. The editor has:
-  - a profile picker, and "New profile from selected actor": an empty profile for that
-    actor's skeleton (refused when one exists), weapon sway off;
+  - a profile picker, and "New profile for...": an empty profile for a skeleton of the actors
+    nearby that has none, weapon sway off;
   - a bone picker filled from the actor's actual skeleton, and "seed from bone" to place an
     ellipsoid at a bone's rest position;
   - position, rotation, radii, strength, falloff exponent, stiffness, damping, gravity,
@@ -278,8 +288,9 @@ There is no world pause.
 - **Actors:** the simulated actors with distance, skeleton and matched groups. Per mesh:
   skinned or not, shader patched or not, which anchor bone was used, active ellipsoids.
 - **Debug:**
-  - ellipsoid wireframes and particles in 3D for the selected actor;
-  - a "kick" impulse and a freeze;
+  - ellipsoid wireframes and particles in 3D for every simulated actor;
+  - a "kick" impulse (up, sideways, forward) and a freeze switch (time scale 0; off restores
+    the value before);
   - timings (simulation µs, patched draws, constant uploads) and shader patch counts.
 - **Settings:** hotkey, UI scale, default input mode, actor cap, distance, time scale, global
   enable.

@@ -26,6 +26,9 @@
 //                       unless a creature is tracked with a region on a bone and the humans
 //                       keep theirs; `human`: fail if any creature is tracked
 //   expectmode <mode>   fail unless the menu is open in that mode
+//   page <name>         show a menu page: body, weapons, actors, debug, settings (no fade)
+//   editmode simple|advanced  the editor mode of the Body page's selected ellipsoid and of
+//                       the Weapons page
 //   debugview on|off    the menu's in-world debug view
 //   kick <speed>        push every simulated region up by speed units/s
 //   physics             log the simulation; fail on non-finite offsets or offsets outside

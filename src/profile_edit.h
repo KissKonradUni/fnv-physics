@@ -24,6 +24,32 @@ Profile NewProfile(std::string_view skeletonPath);
 // without one, or none at all); names profiles saved before profiles had names.
 void CompleteProfiles(std::vector<Profile>& profiles);
 
+// --- The editor's Simple mode (DESIGN.md §7): plain controls over the same values ---------
+
+// Bounce in [0, 1] from the damping ratio: 0 is critical damping (no swing), 1 is kMinDamping.
+// An overdamped ratio (above 1) reads as 0.
+inline constexpr float kCriticalDamping = 1.0f, kMinDamping = 0.05f;
+float BounceOf(float damping);
+float DampingFor(float bounce);
+// The largest component, and scaling all three to make it `size` (keeping the proportions).
+float SizeOf(const Vec3& extents);
+void SetSize(Vec3& extents, float size);
+
+// Dynamics presets: frequency and damping only, the rest stays.
+struct Preset {
+  const char* name;
+  const char* description;
+  float frequency, damping;
+};
+inline constexpr Preset kPresets[] = {
+    {"Firm", "Quick and settles at once", 5.0f, 0.45f},
+    {"Natural", "The built-in breast tuning", 3.5f, 0.2f},
+    {"Soft", "Slower, a little sway", 2.5f, 0.25f},
+    {"Jiggly", "Slow and keeps swinging", 2.0f, 0.1f},
+};
+void Apply(const Preset& preset, soft::Dynamics& dynamics);
+bool Matches(const Preset& preset, const soft::Dynamics& dynamics);  // within slider rounding
+
 // The other side's name: ".L" <-> ".R", " L " <-> " R ", "Left" <-> "Right", "_L" <-> "_R"
 // (the first pattern found); empty when the name has none.
 std::string OtherSide(const std::string& name);
