@@ -520,3 +520,22 @@ docs/shader-census.md has the numbers.
   time scale is a saved setting, so saving while frozen saves 0.
 - **Self-test verbs** `page <name>` (no fade, so the shot shows the page) and
   `editmode simple|advanced`; `tests/selftest/ui.txt` shoots every page and both editor modes.
+
+## 2026-11-29 — Menu keys after the keyboard leaves the menu
+
+- **Owner:** with Ctrl+Home as the hotkey, the menu's input broke. Cause: closing the menu
+  turns the keyboard filter off at once, so ImGui never heard Ctrl's release and kept it held;
+  on the next open every click was a Ctrl+click (a slider turns into a text field). A plain
+  Home left only Home held, which does nothing visible. The same happens when Walk mode or a
+  game menu takes the keyboard.
+- **Fix:** whenever the keyboard starts or stops reaching the menu, ImGui's keys are cleared
+  (`ClearInputKeys`); keys held when it comes back count as up (the filter primes its state).
+  Keys are now submitted to ImGui directly, with the modifiers from the filter's own key state:
+  the Win32 backend's message handler read them from `GetKeyState`, which does not follow the
+  keyboard here.
+- **Self-test:** `filterkey` hands the menu a key change as the filter would and `expectmods`
+  checks the menu's modifiers; `menu.txt` holds Ctrl, closes and reopens (and goes through
+  Walk) and expects none. With the clearing disabled it fails at that check.
+- **Look (owner):** icon buttons have a frame like the other buttons (only the window's close
+  button stays flat), and the sidebar's "<key> closes" sits on the entries' icon and text
+  columns.

@@ -32,8 +32,10 @@
 #include "src/ui.h"
 #include "src/ui_widgets.h"
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wParam,
-                                                             LPARAM lParam);
+// The Win32 backend's key map (exported, undocumented). Keys are submitted here, not through its
+// message handler: that one reads the modifiers from GetKeyState, which does not follow the
+// keyboard in this setup (no input messages reach the game's window).
+ImGuiKey ImGui_ImplWin32_KeyEventToImGuiKey(WPARAM wParam, LPARAM lParam);
 
 namespace phys::overlay {
 namespace {
@@ -64,6 +66,9 @@ SIZE g_backBuffer{};
 LARGE_INTEGER g_frequency{}, g_lastFrame{};
 float g_frameMs = 0;
 BYTE g_vkState[256] = {};  // virtual-key state built from DirectInput, for ToAscii
+constexpr BYTE kVkDown = 0x80;  // a key's byte in that state (and ToAscii's) when down
+// Whether the keyboard went to the menu at the last present; a change clears ImGui's keys.
+bool g_menuKeyboard = false;
 
 // The hotkey (config `menu.hotkey`) and its rebinding (DESIGN.md §7).
 hotkey::Hotkey g_hotkey = hotkey::Default();
@@ -129,24 +134,32 @@ UINT VirtualKey(uint32_t scan) {
 void OnFilteredKey(uint32_t scan, bool down) {
   const UINT vk = VirtualKey(scan);
   if (!vk || g_state != State::kReady || !g_visible) return;
-  g_vkState[vk] = down ? 0x80 : 0;
+  g_vkState[vk] = down ? kVkDown : 0;
   for (auto [generic, left, right] :
        {std::tuple{VK_SHIFT, VK_LSHIFT, VK_RSHIFT},
         std::tuple{VK_CONTROL, VK_LCONTROL, VK_RCONTROL}, std::tuple{VK_MENU, VK_LMENU, VK_RMENU}})
     g_vkState[generic] = BYTE(g_vkState[left] | g_vkState[right]);
-  // A key message as Windows builds it: scan code in bits 16-23, extended key bit 24,
-  // previous state bit 30 and transition bit 31 set on release.
+  // the modifiers from our own state, then the key; lParam as Windows builds it for a key
+  // message (scan code in bits 16-23, extended key bit 24: keypad Enter)
+  ImGuiIO& io = ImGui::GetIO();
+  io.AddKeyEvent(ImGuiMod_Ctrl, g_vkState[VK_CONTROL] & kVkDown);
+  io.AddKeyEvent(ImGuiMod_Shift, g_vkState[VK_SHIFT] & kVkDown);
+  io.AddKeyEvent(ImGuiMod_Alt, g_vkState[VK_MENU] & kVkDown);
+  io.AddKeyEvent(ImGuiMod_Super, (g_vkState[VK_LWIN] | g_vkState[VK_RWIN]) & kVkDown);
   LPARAM lParam = 1 | LPARAM(scan & 0x7F) << 16;
   if (scan & 0x80) lParam |= LPARAM(1) << 24;
-  if (!down) lParam |= LPARAM(3) << 30;
-  ImGui_ImplWin32_WndProcHandler(g_window, down ? WM_KEYDOWN : WM_KEYUP, vk, lParam);
+  const ImGuiKey key = ImGui_ImplWin32_KeyEventToImGuiKey(vk, lParam);
+  if (key != ImGuiKey_None) {
+    io.AddKeyEvent(key, down);
+    io.SetKeyEventNativeData(key, int(vk), int(scan & 0x7F));
+  }
   WORD text = 0;
-  if (down && !(g_vkState[VK_CONTROL] & 0x80) &&
+  if (down && !(g_vkState[VK_CONTROL] & kVkDown) &&
       ToAscii(vk, scan & 0x7F, g_vkState, &text, 0) == 1 && BYTE(text) >= 0x20) {
     const char narrow = char(text);
     wchar_t wide = 0;
     if (MultiByteToWideChar(CP_ACP, 0, &narrow, 1, &wide, 1) == 1)
-      ImGui::GetIO().AddInputCharacterUTF16(wide);
+      io.AddInputCharacterUTF16(wide);
   }
 }
 
@@ -477,6 +490,16 @@ void OnPresent(bool loadingScreen) {
   // while rebinding, the keyboard goes to nobody, so the key pressed does nothing in the game
   const input_filter::Mode filter = g_capturing ? input_filter::Mode::kAll : FilterMode(g_mode);
   input_filter::SetMode(g_filter && g_visible ? filter : input_filter::Mode::kOff);
+  // ImGui keeps a key down until it hears the release. When the keyboard stops reaching the
+  // menu (closed, Walk, a game menu) the releases go elsewhere: Ctrl of a Ctrl+Home that
+  // closed the menu stayed held, and every click became a Ctrl+click (owner). Keys held when
+  // the keyboard comes back count as up (the filter primes its state).
+  const bool menuKeyboard = g_filter && g_visible && filter == input_filter::Mode::kAll;
+  if (menuKeyboard != g_menuKeyboard) {
+    g_menuKeyboard = menuKeyboard;
+    std::memset(g_vkState, 0, sizeof g_vkState);
+    if (g_state == State::kReady) ImGui::GetIO().ClearInputKeys();
+  }
   if (!g_visible || g_state == State::kFailed) return;
 
   IDirect3DDevice9* device = d3d9hook::Device() ? d3d9hook::Device() : engine::Device();
@@ -527,6 +550,8 @@ void CancelHotkeyCapture() { g_capturing = false; }
 bool CapturingHotkey() { return g_capturing; }
 const std::string& HotkeyCaptureMessage() { return g_captureMessage; }
 void PressForTest(const hotkey::Hotkey& pressed) { g_injected = pressed; }
+void FilteredKeyForTest(uint32_t scanCode, bool down) { OnFilteredKey(scanCode, down); }
+int MenuModifiersForTest() { return g_state == State::kReady ? int(ImGui::GetIO().KeyMods) : 0; }
 
 InputMode ReopenMode() { return g_lastInteractive; }
 

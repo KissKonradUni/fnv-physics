@@ -234,15 +234,15 @@ bool Segmented(const char* id, int* current, int count, const char* const* label
   return changed;
 }
 
-bool IconButton(const char* icon, const char* fallback, const char* tooltip) {
+bool IconButton(const char* icon, const char* fallback, const char* tooltip, bool flat) {
   bool pressed;
   if (g_icons) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    if (flat) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     const float side = ImGui::GetFrameHeight();
     char label[48];
     std::snprintf(label, sizeof label, "%s##%s", icon, fallback);
     pressed = ImGui::Button(label, ImVec2(side, side));
-    ImGui::PopStyleColor();
+    if (flat) ImGui::PopStyleColor();
   } else {
     pressed = ImGui::Button(fallback);
   }
@@ -305,6 +305,20 @@ bool NavItem(const char* icon, const char* label, bool selected) {
   }
   list->AddText(ImVec2(x, textY), Colour(Mix(Mix(kTextDim, kText, hover), kText, active)), label);
   return pressed;
+}
+
+void SidebarNote(const char* icon, const char* text) {
+  const ImVec2 start = ImGui::GetCursorScreenPos();
+  const float height = ImGui::GetFrameHeight();
+  ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, height));
+  ImDrawList* list = ImGui::GetWindowDrawList();
+  const float textY = start.y + (height - Em()) * 0.5f;
+  float x = start.x + Em() * kNavIndentEm;
+  if (g_icons && icon) {
+    list->AddText(ImVec2(x, textY), Colour(kTextDim), icon);
+    x += Em() * kNavIconEm;
+  }
+  list->AddText(ImVec2(x, textY), Colour(kTextDim), text);
 }
 
 void StatusDot(const ImVec4& colour, const char* text) {

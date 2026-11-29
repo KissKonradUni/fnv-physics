@@ -26,6 +26,8 @@
 //                       unless a creature is tracked with a region on a bone and the humans
 //                       keep theirs; `human`: fail if any creature is tracked
 //   expectmode <mode>   fail unless the menu is open in that mode
+//   filterkey ctrl|shift|alt down|up  a key change as the input filter hands it to the menu
+//   expectmods none|ctrl  fail unless the menu holds no modifier (Ctrl) as down
 //   page <name>         show a menu page: body, weapons, actors, debug, settings (no fade)
 //   editmode simple|advanced  the editor mode of the Body page's selected ellipsoid and of
 //                       the Weapons page

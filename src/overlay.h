@@ -44,6 +44,10 @@ bool CapturingHotkey();
 const std::string& HotkeyCaptureMessage();  // why the last key was refused, or empty
 // Self-test: the next poll sees `pressed` down instead of the real keyboard.
 void PressForTest(const hotkey::Hotkey& pressed);
+// Self-test: a key change as the input filter reports it (DIK_* scan code), and the modifiers
+// the menu holds as down (ImGuiKeyChord bits; 0 when none or no menu yet).
+void FilteredKeyForTest(uint32_t scanCode, bool down);
+int MenuModifiersForTest();
 // kMessage_ExitGame: give everything back.
 void Stop();
 

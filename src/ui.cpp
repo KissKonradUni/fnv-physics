@@ -34,7 +34,6 @@ constexpr float kActorListRows = 9.0f;
 constexpr float kInfoColumnEm = 10.0f;     // label column of the info lines
 constexpr float kRowWidgetEm = 9.5f;       // where row widgets start (ui_widgets.cpp kRowLabelEm)
 constexpr float kHeaderGapEm = 1.5f;       // between the mode control and Save
-constexpr float kSidebarFooterLines = 2.2f;
 
 enum class Page { kBody, kWeapons, kActors, kDebug, kSettings };
 struct PageInfo {
@@ -99,7 +98,7 @@ void Header(overlay::InputMode& mode, bool& open) {
   const float closeWidth = IconsLoaded() ? ImGui::GetFrameHeight()
                                          : ImGui::CalcTextSize("Close").x + ImGui::GetStyle().FramePadding.x * 2;
   ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - closeWidth, top.y));
-  if (IconButton(icon::kClose, "Close", "Close the menu (the menu key opens it again).")) open = false;
+  if (IconButton(icon::kClose, "Close", "Close the menu (the menu key opens it again).", true)) open = false;
   ImGui::SetCursorPos(top);
   Heading(icon::kApp, "FNV Physics");
 
@@ -390,11 +389,12 @@ void Sidebar() {
       g_page = info.page;
       g_pageChanged = ImGui::GetTime();
     }
-  // the hotkey reminder at the bottom
-  const float line = ImGui::GetTextLineHeightWithSpacing();
-  ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - line * kSidebarFooterLines));
-  const std::string key = hotkey::Format(overlay::Hotkey());
-  ImGui::TextColored(kTextDim, "%s closes", key.c_str());
+  // the hotkey reminder at the bottom, in line with the entries
+  const ImGuiStyle& style = ImGui::GetStyle();
+  ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(),
+                                ImGui::GetWindowHeight() - style.WindowPadding.y - ImGui::GetFrameHeight()));
+  const std::string note = hotkey::Format(overlay::Hotkey()) + " closes";
+  SidebarNote(icon::kKeyboard, note.c_str());
 }
 
 void PageContent(const Status& status) {

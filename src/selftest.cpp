@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <imgui.h>
+
 #include <cstdio>
 #include <algorithm>
 #include <climits>
@@ -44,6 +46,8 @@ constexpr uint32_t kDismissLimit = 32;
 constexpr ULONGLONG kDefaultDeadlineMs = 120'000;
 constexpr ULONGLONG kLoadDeadlineMs = 300'000;  // a save load on a cold cache
 constexpr int kTestMaxActors = 64;  // `reach`: the menu slider's top
+// DirectInput scan codes (dinput.h DIK_*) the `filterkey` verb sends.
+constexpr uint32_t kScanLeftCtrl = 0x1D, kScanLeftShift = 0x2A, kScanLeftAlt = 0x38;
 
 const NVSEConsoleInterface* g_console = nullptr;
 std::string g_out;
@@ -239,6 +243,22 @@ void StartCommand(const std::string& line) {
     } else {
       return Fail("profiles needs creature or human");
     }
+    Done();
+  } else if (verb == "filterkey") {
+    // "ctrl down": a key change as the input filter hands it to the menu
+    const size_t space = arg.find(' ');
+    const std::string name = arg.substr(0, space), state = space == std::string::npos ? "" : arg.substr(space + 1);
+    const uint32_t scan = name == "ctrl" ? kScanLeftCtrl : name == "shift" ? kScanLeftShift
+                          : name == "alt" ? kScanLeftAlt : 0;
+    if (!scan || (state != "down" && state != "up")) return Fail("filterkey needs ctrl|shift|alt down|up");
+    overlay::FilteredKeyForTest(scan, state == "down");
+    Done();
+  } else if (verb == "expectmods") {
+    const int mods = overlay::MenuModifiersForTest();
+    PHYS_LOG("selftest: the menu holds modifiers %04X", unsigned(mods));
+    if (arg == "none" ? mods != 0 : arg == "ctrl" ? !(mods & ImGuiMod_Ctrl) : true)
+      return Fail(arg == "none" || arg == "ctrl" ? "expectmods: the menu's modifiers differ"
+                                                 : "expectmods needs none or ctrl");
     Done();
   } else if (verb == "page") {
     if (!ui::SetPage(arg.c_str())) return Fail("page: no such page: " + arg);

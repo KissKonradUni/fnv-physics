@@ -61,12 +61,15 @@ bool Toggle(const char* label, bool* value);
 bool Segmented(const char* id, int* current, int count, const char* const* labels,
                const char* const* icons = nullptr, const char* const* tooltips = nullptr);
 
-// A flat button with only an icon (or `fallback` text when there are no icons).
-bool IconButton(const char* icon, const char* fallback, const char* tooltip);
+// A square button with only an icon (or `fallback` text when there are no icons); `flat`: no
+// frame until hovered (the window's close button).
+bool IconButton(const char* icon, const char* fallback, const char* tooltip, bool flat = false);
 // A button that asks once more ("Really?") before it returns true; disarms after a while.
 bool ConfirmButton(const char* icon, const char* label, const char* tooltip);
 // A full-width sidebar entry with an accent bar when selected.
 bool NavItem(const char* icon, const char* label, bool selected);
+// Dim text at the bottom of the sidebar, on the sidebar entries' icon and text columns.
+void SidebarNote(const char* icon, const char* text);
 // A small coloured dot with text, for states (saved, unsaved, ok, off).
 void StatusDot(const ImVec4& colour, const char* text);
 

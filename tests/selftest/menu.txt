@@ -35,6 +35,26 @@ presskey Ctrl+F10
 wait 200
 expectopen no
 hotkey Home
+# M6: a modifier held when the keyboard leaves the menu is not held when it comes back (owner:
+# with Ctrl+Home as the hotkey, Ctrl stayed down in the menu and every click was a Ctrl+click)
+menu menu
+wait 300
+filterkey ctrl down
+wait 200
+expectmods ctrl
+menu off
+wait 300
+menu menu
+wait 300
+expectmods none
+filterkey ctrl down
+wait 200
+menu walk
+wait 300
+menu menu
+wait 300
+expectmods none
+menu off
 # M5: the config round trip (in the capture folder, never the owner's file)
 config
 quit
