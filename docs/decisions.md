@@ -566,3 +566,8 @@ docs/shader-census.md has the numbers.
 - **Performance in the README** is what was measured: about 50 µs of simulation per frame for 5
   actors and 16 ellipsoids (Ryzen 5 5600X, Proton, two samples). The GPU cost has no uncapped
   baseline yet and is marked TODO.
+- **Published** (owner's request) at https://github.com/KissKonradUni/fnv-physics, public,
+  default branch `master`. Release `v1.0.0` (tag on `c00d31e`, the commit the archive was built
+  from) carries `fnv_physics-1.0.0.zip`, SHA-256
+  `3859ca93436e4cc9baea0960b962d8694025151d3e81713e6b2a14c241066c8d`. Pushed over HTTPS with
+  `gh` as the credential helper for the command only: the SSH key was refused.
