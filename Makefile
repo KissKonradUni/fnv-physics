@@ -4,7 +4,7 @@ WIN   := build/win
 NATIVE := build/native
 JOBS  ?= $(shell nproc)
 
-.PHONY: all win stage selftest test clean format
+.PHONY: all win stage selftest test clean format dist
 
 all: win stage
 
@@ -32,6 +32,10 @@ test: $(NATIVE)/Makefile
 	mkdir -p $(NATIVE)/plots && $(NATIVE)/physics_test $(NATIVE)/plots
 	bash tests/saveguard_test.sh
 
+# the release archive in dist/ (tools/dist.sh)
+dist: win
+	tools/dist.sh
+
 # make selftest SCRIPT=tests/selftest/boot.txt
 selftest: all
 	tools/selftest.sh $(SCRIPT)
@@ -40,4 +44,4 @@ format:
 	clang-format -i $(shell git ls-files --cached --others --exclude-standard 'src/*.cpp' 'src/*.h' 'tests/*.cpp')
 
 clean:
-	rm -rf build stage
+	rm -rf build stage dist

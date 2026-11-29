@@ -13,7 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # Always a PDB, also for optimised builds; frame pointers kept for CrashLogger's stack walks.
-add_link_options(/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO /MANIFEST:NO)
+# /PDBALTPATH: the DLL names its PDB without the build folder's path
+add_link_options(/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO /MANIFEST:NO "/PDBALTPATH:%_PDB%")
 
 # --- third party (pinned submodules) --------------------------------------------------------
 # reflect-cpp with its bundled yyjson: JSON only.

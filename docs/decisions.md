@@ -539,3 +539,30 @@ docs/shader-census.md has the numbers.
 - **Look (owner):** icon buttons have a frame like the other buttons (only the window's close
   button stays flat), and the sidebar's "<key> closes" sits on the entries' icon and text
   columns.
+
+## 2026-11-29 — Release packaging (M6 step 5)
+
+- **Version 1.0.0** (owner). xNVSE gets `major * 10000 + minor * 100 + patch`, so 10000.
+- **The archive carries the licences** (owner): the DLL holds MIT code (ImGui, reflect-cpp,
+  yyjson, enchantum) and ISC icons (Lucide), whose notices must go with every copy, and GPLv3
+  asks for its text with the binary. So besides `Data/NVSE/Plugins/fnv_physics.dll` the
+  archive has `Data/NVSE/Plugins/fnv_physics/` with the README, `LICENSE.txt`,
+  `THIRD-PARTY.md` and the changelog (xNVSE loads only DLLs from the folder's top level).
+  Still no PDB and no JSON. Rejected: DLL only (falls short of the licences), notices as DLL
+  resources shown in the menu (larger change, GPL's "accompany" less clear).
+- **THIRD-PARTY.md is made from the licence files themselves** (verbatim). reflect-cpp also
+  compiles in enchantum (MIT; its copyright line is from upstream, the bundled copy has no
+  licence file) and CTRE (Apache-2.0 with LLVM exceptions, which waive the notice conditions
+  for object code; listed anyway).
+- **No local paths in the DLL:** it named its PDB with the full build path; `/PDBALTPATH:%_PDB%`
+  keeps only the file name, and `tools/dist.sh` refuses a DLL that contains the repository's
+  path. The archive is reproducible (fixed timestamps and order, the last commit's time).
+- **`make dist`** checks that `CHANGELOG.md` has the version the plugin reports, and writes
+  `dist/fnv_physics-<version>.zip` with its SHA-256.
+- **Install test:** `modlink add` took the archive as a plain "Data folder" mod (recipe
+  `fnv-physics`, map `Data -> game/Data`, nothing written by hand). With the `extra` line for
+  `stage/` commented out, `tools/selftest.sh --release fnv-physics` checks that the game's DLL
+  is a link into that recipe's staged tree before it runs a script.
+- **Performance in the README** is what was measured: about 50 µs of simulation per frame for 5
+  actors and 16 ellipsoids (Ryzen 5 5600X, Proton, two samples). The GPU cost has no uncapped
+  baseline yet and is marked TODO.

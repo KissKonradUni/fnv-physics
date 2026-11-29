@@ -1,7 +1,8 @@
 # Design
 
 Status (2026-11-29): M0 to M5 implemented, plus normal correction, and accepted by the owner
-in play. M6 (polish and release) is planned. Decisions and the reasons for every change since
+in play. M6 (polish and release) is done up to the release archive, 1.0.0; publishing on
+GitHub and Nexus Mods is the owner's. Decisions and the reasons for every change since
 the draft are in `docs/decisions.md`; open points are at the end.
 
 ## 1. What the mod does
@@ -281,8 +282,8 @@ There is no world pause.
 - **Profiles:** skeleton → groups → ellipsoids. The editor has:
   - a profile picker, and "New profile for...": an empty profile for a skeleton of the actors
     nearby that has none, weapon sway off;
-  - a bone picker filled from the actor's actual skeleton, and "seed from bone" to place an
-    ellipsoid at a bone's rest position;
+  - a bone picker filled from the actor's actual skeleton (a new ellipsoid starts at its
+    bone's origin; "seed from bone" was dropped, owner 2026-11-29);
   - position, rotation, radii, strength, falloff exponent, stiffness, damping, gravity,
     limit, axis scale and follow.
 - **Actors:** the simulated actors with distance, skeleton and matched groups. Per mesh:
@@ -393,7 +394,7 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
   - with every ellipsoid off, self-test pictures match a run without the mod;
   - frame time delta measured and recorded.
 - **M5 Config and editor.** JSON round trip, full ellipsoid editor (add, remove, duplicate,
-  bone picker, seed from bone, copy to the other side), signed inflate/deflate per ellipsoid
+  bone picker, copy to the other side), signed inflate/deflate per ellipsoid
   (radial from its centre, static, the simulation adds on top), shape-only ellipsoids, the
   default profile for the installed skeleton (owner's tuning).
 - **M6 Polish and release** (owner, 2026-11-29), in this order, a commit after each:
@@ -408,9 +409,11 @@ Each milestone ends with a self-test run and a short entry in `docs/decisions.md
   4. New UI (§7). *Accept:* self-test screenshots of every page at 1080p and the owner's
      resolution; the font fallback path tested by withholding the resources; the owner
      judges looks and ease of use.
-  5. Release packaging: `make dist` builds the archive (`Data/NVSE/Plugins/fnv_physics.dll`
-     only, no PDB, no JSON), a user README (requirements, the skeleton it is tuned for,
-     controls, uninstall, source link), `THIRD-PARTY.md` with every licence, a changelog.
+  5. Release packaging, version 1.0.0: `make dist` builds the archive
+     (`Data/NVSE/Plugins/fnv_physics.dll` and `Data/NVSE/Plugins/fnv_physics/` with the
+     README, LICENSE and THIRD-PARTY.md, which the licences ask to go with the binary; no
+     PDB, no JSON), a user README (requirements, the skeleton it is tuned for, controls,
+     uninstall, source link), `THIRD-PARTY.md` with every licence, a changelog.
      Author: "Konrád with Claude". Nexus Mods and GitHub; the owner creates the remote.
      *Accept:* the archive installs through modlink as a plain mod and passes the self-tests.
 - **Later:** collisions (arm/thigh capsules; perhaps not needed, owner 2026-11-28), SIMD

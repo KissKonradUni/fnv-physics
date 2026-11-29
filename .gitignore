@@ -2,6 +2,7 @@
 /build/
 /stage/
 /captures/
+/dist/
 # never commit game or mod content
 *.esm
 *.esp

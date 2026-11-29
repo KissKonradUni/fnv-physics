@@ -17,8 +17,10 @@
 namespace {
 
 constexpr char kName[] = "fnv_physics";
-constexpr char kVersion[] = "0.0.1";
-constexpr uint32_t kPluginVersion = 1;  // 0.0.1
+// The release version (CHANGELOG.md); xNVSE gets it as major * 10000 + minor * 100 + patch.
+constexpr uint32_t kMajor = 1, kMinor = 0, kPatch = 0;
+constexpr char kVersion[] = "1.0.0";
+constexpr uint32_t kPluginVersion = kMajor * 10000 + kMinor * 100 + kPatch;
 
 HMODULE g_module = nullptr;
 bool g_selftest = false;
