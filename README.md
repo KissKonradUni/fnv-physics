@@ -6,7 +6,7 @@ mesh near them (bodies, armour, clothing and their shadows) moves with them on t
 body or armour mod with extra weights is needed. Holstered weapons sway as the actor moves.
 Everything is tuned live in an in-game menu.
 
-Version 1.0.0. Author: Konrád with Claude. Source: TODO: GitHub URL.
+Version 1.0.0. Author: Konrád with Claude. Source: https://github.com/KissKonradUni/fnv-physics
 
 ## Features
 
