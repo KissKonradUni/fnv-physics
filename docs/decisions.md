@@ -571,3 +571,31 @@ docs/shader-census.md has the numbers.
   from) carries `fnv_physics-1.0.0.zip`, SHA-256
   `3859ca93436e4cc9baea0960b962d8694025151d3e81713e6b2a14c241066c8d`. Pushed over HTTPS with
   `gh` as the credential helper for the command only: the SSH key was refused.
+
+## 2026-12-05 — Menu pointer (1.0.1)
+
+Two players on Windows saw no cursor in the menu (Nexus comments), with
+`io.MouseDrawCursor` on. The owner, on Proton, saw the pointer stick to the top of the screen
+after Alt+Tab.
+
+- **The overlay draws its own pointer** on ImGui's foreground draw list; ImGui's software
+  cursor stays off. Why ImGui's did not show on Windows is not known; ours does not depend on
+  it. The arrow is three filled shapes (shadow, dark arrow, light arrow inset by the rim width).
+  Rejected: an anti-aliased fill with a polyline outline (broke up at the tip and looked
+  muddy, owner), pixel art (does not fit the menu, owner).
+- **The pointer's position is ours.** Reading the system cursor each frame failed after
+  Alt+Tab under Wine on Wayland: `GetCursorPos` stopped changing while DirectInput still
+  reported movement. The input filter now passes the mouse movement it holds back to the
+  overlay. Each frame, per axis, the pointer takes the system cursor's move when there is one
+  (the system's speed and acceleration, the compositor's under Wine), else the DirectInput
+  counts times a pixels-per-count ratio learned from frames where both moved. Before enough
+  is learned, the ratio is Windows' pointer speed setting (`SPI_GETMOUSESPEED`, without the
+  "Enhance pointer precision" curve). The pointer starts in the middle when it appears (menu
+  opened, game in front again, a game menu closed) and is clamped to the screen. Rejected:
+  moving the system cursor to the middle with `SetCursorPos` (did not help after Alt+Tab),
+  DirectInput counts at a fixed speed (did not match the system's, owner), only
+  `SPI_GETMOUSESPEED` (under Wine it reports Wine's default, not the desktop's). Untested: a
+  game that warps the system cursor every frame on Windows would feed this nonsense moves.
+- **Icon buttons use square frame padding.** The theme's horizontal padding left a label area
+  narrower than the one-em glyph, and ImGui left-aligns a label that does not fit, so every
+  icon sat about 5 px right of centre. The close button is also centred on the title's line.

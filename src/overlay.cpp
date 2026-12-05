@@ -14,9 +14,13 @@
 #include <imgui_impl_win32.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -52,6 +56,32 @@ constexpr const char* kFonts[] = {"segoeui.ttf", "tahoma.ttf", "arial.ttf"};
 // like a capital (Lucide's glyphs fill the em box; measured on screenshots).
 constexpr float kIconBaselineShift = 0.12f;  // of the font size
 
+// The overlay's mouse pointer: an arrow, tip (the hot spot) at the origin, on a grid of
+// kPointerGridUnits per kPointerHeightEm font sizes. Drawn as filled shapes only: the dark
+// arrow, then the light one inset by the outline width, over a soft shadow. (A polyline
+// outline broke up at the sharp tip and looked muddy, owner.)
+constexpr ImVec2 kPointerShape[] = {{0, 0},   {0, 17}, {4, 13}, {7, 20},
+                                    {10, 19}, {7, 12}, {12, 12}};
+constexpr float kPointerGridUnits = 20.0f;  // the arrow's height on that grid
+constexpr float kPointerHeightEm = 1.25f;
+constexpr float kPointerOutlineEm = 0.07f;  // the dark rim
+constexpr float kPointerShadowEm = 0.08f;   // shadow offset, down and right
+constexpr ImU32 kPointerFill = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 kPointerOutline = IM_COL32(16, 16, 16, 255);
+constexpr ImU32 kPointerShadow = IM_COL32(0, 0, 0, 90);
+// Pointer speed when it moves by DirectInput counts (see AxisMove): Windows' cursor speed
+// per "pointer speed" setting (SPI_GETMOUSESPEED, 1 to 20, 10 by default), in screen pixels per
+// mouse count, without "Enhance pointer precision" (its acceleration curve is not modelled).
+constexpr float kWindowsPointerSpeeds[] = {1 / 32.0f, 1 / 16.0f, 1 / 8.0f, 2 / 8.0f, 3 / 8.0f,
+                                           4 / 8.0f,  5 / 8.0f,  6 / 8.0f, 7 / 8.0f, 1.0f,
+                                           1.25f,     1.5f,      1.75f,    2.0f,     2.25f,
+                                           2.5f,      2.75f,     3.0f,     3.25f,    3.5f};
+constexpr int kDefaultWindowsPointerSpeed = 10;
+// The learned ratio (system cursor pixels per mouse count) is trusted from this many counts
+// on, and both sums are halved past kPointerLearnCap so it follows a changed setting.
+constexpr float kPointerLearnMin = 200.0f;
+constexpr float kPointerLearnCap = 20000.0f;
+
 enum class State { kIdle, kReady, kFailed };
 State g_state = State::kIdle;
 bool g_open = false;
@@ -69,6 +99,19 @@ BYTE g_vkState[256] = {};  // virtual-key state built from DirectInput, for ToAs
 constexpr BYTE kVkDown = 0x80;  // a key's byte in that state (and ToAscii's) when down
 // Whether the keyboard went to the menu at the last present; a change clears ImGui's keys.
 bool g_menuKeyboard = false;
+bool g_pointerShown = false;  // last frame drew the pointer
+// The pointer, in back-buffer pixels, kept by us: the system cursor stopped following the
+// mouse after Alt+Tab under Wine on Wayland and left the pointer stuck at the top (owner).
+// It moves with the system cursor while that moves, else by the mouse counts the input filter
+// holds back (AxisMove). Without the filter it is the system cursor.
+ImVec2 g_pointer;
+std::atomic<long> g_moveX{0}, g_moveY{0};  // movement since the last frame, in mouse counts
+POINT g_lastSystem{};      // the system cursor at the last frame, screen pixels
+bool g_haveSystem = false;
+// Frames where both the system cursor and the mouse counts moved, per axis: screen pixels and
+// counts summed, for the system's pixels per count (its speed setting, and the compositor's
+// under Wine, where SPI_GETMOUSESPEED only knows Wine's default).
+float g_learnPixels = 0, g_learnCounts = 0;
 
 // The hotkey (config `menu.hotkey`) and its rebinding (DESIGN.md §7).
 hotkey::Hotkey g_hotkey = hotkey::Default();
@@ -161,6 +204,11 @@ void OnFilteredKey(uint32_t scan, bool down) {
     if (MultiByteToWideChar(CP_ACP, 0, &narrow, 1, &wide, 1) == 1)
       io.AddInputCharacterUTF16(wide);
   }
+}
+
+void OnFilteredMove(long dx, long dy) {
+  g_moveX += dx;
+  g_moveY += dy;
 }
 
 void OnFilteredWheel(float notches) {
@@ -295,6 +343,82 @@ void Shutdown() {
 
 // --- Frame --------------------------------------------------------------------------------
 
+// Screen pixels per mouse count: learned from the system cursor once there is enough, else
+// Windows' pointer speed setting.
+float PixelsPerCount() {
+  if (g_learnCounts >= kPointerLearnMin) return g_learnPixels / g_learnCounts;
+  int speed = kDefaultWindowsPointerSpeed;
+  if (!SystemParametersInfoA(SPI_GETMOUSESPEED, 0, &speed, 0) || speed < 1 ||
+      speed > int(std::size(kWindowsPointerSpeeds)))
+    speed = kDefaultWindowsPointerSpeed;
+  return kWindowsPointerSpeeds[speed - 1];
+}
+
+// One axis of the pointer's move this frame, in screen pixels: the system cursor's own move
+// when it made one (it carries the system's speed and acceleration), else the mouse counts the
+// input filter held back, at the system's pixels per count. The system cursor stops following
+// the mouse after Alt+Tab under Wine on Wayland, and at the screen's edge anywhere.
+float AxisMove(LONG systemPixels, long counts) {
+  if (systemPixels != 0) {
+    if (counts != 0 && (systemPixels > 0) == (counts > 0)) {
+      g_learnPixels += float(std::abs(systemPixels));
+      g_learnCounts += float(std::abs(counts));
+      if (g_learnCounts > kPointerLearnCap) {
+        g_learnPixels /= 2;
+        g_learnCounts /= 2;
+      }
+    }
+    return float(systemPixels);
+  }
+  return float(counts) * PixelsPerCount();
+}
+
+// `shape` moved inward by `inset` along every edge (mitred corners), for a simple polygon of
+// either winding.
+template <size_t N>
+std::array<ImVec2, N> Inset(const std::array<ImVec2, N>& shape, float inset) {
+  float area = 0;
+  for (size_t i = 0; i < N; ++i) {
+    const ImVec2 a = shape[i], b = shape[(i + 1) % N];
+    area += a.x * b.y - b.x * a.y;
+  }
+  const float inward = area > 0 ? 1.0f : -1.0f;  // which side of each edge is inside
+  const auto normal = [&](ImVec2 from, ImVec2 to) {
+    const float dx = to.x - from.x, dy = to.y - from.y;
+    const float length = std::sqrt(dx * dx + dy * dy);
+    return ImVec2(-dy / length * inward, dx / length * inward);
+  };
+  std::array<ImVec2, N> out;
+  for (size_t i = 0; i < N; ++i) {
+    const ImVec2 previous = shape[(i + N - 1) % N], here = shape[i], next = shape[(i + 1) % N];
+    const ImVec2 n1 = normal(previous, here), n2 = normal(here, next);
+    // the point at distance `inset` from both edges: along n1 + n2, scaled by 1 / (1 + n1.n2)
+    const float miter = inset / (1.0f + n1.x * n2.x + n1.y * n2.y);
+    out[i] = ImVec2(here.x + (n1.x + n2.x) * miter, here.y + (n1.y + n2.y) * miter);
+  }
+  return out;
+}
+
+// Draws the pointer at ImGui's mouse position, over everything, sized with the UI's font.
+void DrawPointer() {
+  const ImGuiIO& io = ImGui::GetIO();
+  if (!ImGui::IsMousePosValid(&io.MousePos)) return;
+  const float em = ImGui::GetFontSize();
+  const float unit = em * kPointerHeightEm / kPointerGridUnits;
+  constexpr size_t kPoints = std::size(kPointerShape);
+  std::array<ImVec2, kPoints> outer, shadow;
+  for (size_t i = 0; i < kPoints; ++i) {
+    outer[i] = ImVec2(io.MousePos.x + kPointerShape[i].x * unit,
+                      io.MousePos.y + kPointerShape[i].y * unit);
+    shadow[i] = ImVec2(outer[i].x + em * kPointerShadowEm, outer[i].y + em * kPointerShadowEm);
+  }
+  const std::array<ImVec2, kPoints> inner = Inset(outer, std::max(1.0f, em * kPointerOutlineEm));
+  ImDrawList* list = ImGui::GetForegroundDrawList();
+  list->AddConcavePolyFilled(shadow.data(), int(kPoints), kPointerShadow);
+  list->AddConcavePolyFilled(outer.data(), int(kPoints), kPointerOutline);
+  list->AddConcavePolyFilled(inner.data(), int(kPoints), kPointerFill);
+}
+
 void Render(IDirect3DDevice9* device) {
   IDirect3DSurface9* backBuffer = nullptr;
   if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) || !backBuffer)
@@ -307,8 +431,35 @@ void Render(IDirect3DDevice9* device) {
   io.DisplaySize = ImVec2(float(desc.Width), float(desc.Height));
   io.DeltaTime = std::clamp(g_frameMs / 1000.0f, 1e-4f, 0.25f);
   const bool interactive = g_mode != InputMode::kWatch;
-  POINT cursor{};
-  if (interactive && GetCursorPos(&cursor) && ScreenToClient(g_window, &cursor)) {
+  const long dx = g_moveX.exchange(0), dy = g_moveY.exchange(0);
+  POINT system{};
+  const bool systemKnown = GetCursorPos(&system) != 0;
+  const bool appeared = interactive && !g_pointerShown;
+  if (appeared)  // menu opened, game back in front, a game menu closed
+    g_pointer = ImVec2(std::floor(float(desc.Width) / 2), std::floor(float(desc.Height) / 2));
+  g_pointerShown = interactive;
+  // the system cursor's move since the last frame (none when the pointer just appeared: an
+  // Alt+Tab moves it without the pointer)
+  POINT systemMove{};
+  if (systemKnown && g_haveSystem && !appeared)
+    systemMove = {system.x - g_lastSystem.x, system.y - g_lastSystem.y};
+  g_lastSystem = system;
+  g_haveSystem = systemKnown;
+  POINT cursor = system;
+  if (!interactive) {
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+  } else if (g_filter) {
+    // screen pixels to back-buffer pixels (they differ when the game renders scaled)
+    RECT client{};
+    const bool scaled = GetClientRect(g_window, &client) && client.right > 0 && client.bottom > 0;
+    const float toBufferX = scaled ? float(desc.Width) / float(client.right) : 1.0f;
+    const float toBufferY = scaled ? float(desc.Height) / float(client.bottom) : 1.0f;
+    g_pointer.x = std::clamp(g_pointer.x + AxisMove(systemMove.x, dx) * toBufferX, 0.0f,
+                             float(desc.Width - 1));
+    g_pointer.y = std::clamp(g_pointer.y + AxisMove(systemMove.y, dy) * toBufferY, 0.0f,
+                             float(desc.Height - 1));
+    io.AddMousePosEvent(g_pointer.x, g_pointer.y);
+  } else if (systemKnown && ScreenToClient(g_window, &cursor)) {
     const ImVec2 at = ToBackBuffer(cursor.x, cursor.y);
     io.AddMousePosEvent(at.x, at.y);
   } else {
@@ -317,7 +468,9 @@ void Render(IDirect3DDevice9* device) {
   static constexpr int kButtons[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON};
   for (int i = 0; i < 3; ++i)
     io.AddMouseButtonEvent(i, interactive && (GetAsyncKeyState(kButtons[i]) & kKeyDownNow) != 0);
-  io.MouseDrawCursor = interactive;  // the game hides the system cursor
+  // The game hides the system cursor. ImGui's own software cursor did not show for players on
+  // Windows, so the overlay draws its own pointer (DrawPointer) and ImGui's stays off.
+  io.MouseDrawCursor = false;
 
   // Theme and sizes follow the display and the user's slider; re-applied only on change.
   g_displayScale = float(desc.Height) / kBaseHeight;
@@ -340,6 +493,7 @@ void Render(IDirect3DDevice9* device) {
     PHYS_LOG("overlay: closed (window button)");
   }
   if (g_mode != InputMode::kWatch) g_lastInteractive = g_mode;
+  if (interactive) DrawPointer();
   ImGui::Render();
 
   // Draw onto the back buffer; the backend saves and restores every other device state with a
@@ -466,7 +620,7 @@ input_filter::Mode FilterMode(InputMode mode) {
 
 void Start() {
   QueryPerformanceFrequency(&g_frequency);
-  g_filter = input_filter::Install({OnFilteredKey, OnFilteredWheel});
+  g_filter = input_filter::Install({OnFilteredKey, OnFilteredWheel, OnFilteredMove});
 }
 
 void OnPresent(bool loadingScreen) {
@@ -500,6 +654,7 @@ void OnPresent(bool loadingScreen) {
     std::memset(g_vkState, 0, sizeof g_vkState);
     if (g_state == State::kReady) ImGui::GetIO().ClearInputKeys();
   }
+  if (!g_visible) g_pointerShown = false;
   if (!g_visible || g_state == State::kFailed) return;
 
   IDirect3DDevice9* device = d3d9hook::Device() ? d3d9hook::Device() : engine::Device();

@@ -38,6 +38,7 @@ float Approach(ImGuiID id, float target, float rate = 16.0f);
 // --- Text ------------------------------------------------------------------------------------
 
 void Heading(const char* icon, const char* text);  // a page title
+float HeadingLineHeight();                         // the height of a Heading's line
 void Section(const char* text);                    // a titled divider inside a page
 void Hint(const char* text);                       // dim wrapped text
 void HelpTooltip(const char* text);                // on the last item, wrapped

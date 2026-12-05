@@ -20,10 +20,12 @@ enum class Mode : uint8_t {
 };
 
 // Keyboard changes seen while the keyboard is held back: DirectInput scan code (DIK_*), down
-// or up. Mouse wheel in notches while the mouse is held back. On the thread reading input.
+// or up. Mouse wheel in notches and mouse movement in DirectInput's relative counts while the
+// mouse is held back. On the thread reading input.
 struct Sink {
   void (*key)(uint32_t scanCode, bool down);
   void (*wheel)(float notches);
+  void (*move)(long dx, long dy);
 };
 
 // Patches the device method table once (idempotent); false when DirectInput is unavailable.

@@ -40,6 +40,9 @@ std::atomic<Mode> g_mode{Mode::kOff};
 bool KeyboardHeld() { return g_mode.load(std::memory_order_acquire) == Mode::kAll; }
 bool MouseHeld() { return g_mode.load(std::memory_order_acquire) != Mode::kOff; }
 std::atomic<bool> g_fresh{false};  // the next keyboard state only primes g_keys
+// The game polls the mouse's state: its movement comes from there, and buffered movement
+// events (which would count it twice) are not reported.
+std::atomic<bool> g_mouseStateSeen{false};
 Sink g_sink{};
 BYTE g_keys[kKeyboardStateSize];  // keyboard state last seen while active (input thread)
 
@@ -89,7 +92,9 @@ HRESULT STDMETHODCALLTYPE FilteredState(IDirectInputDevice8A* self, DWORD size, 
     std::memset(keys, 0, size);
   } else if ((size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) && MouseHeld()) {
     auto* mouse = static_cast<DIMOUSESTATE*>(data);
+    g_mouseStateSeen = true;
     if (mouse->lZ && g_sink.wheel) g_sink.wheel(float(mouse->lZ) / float(WHEEL_DELTA));
+    if ((mouse->lX || mouse->lY) && g_sink.move) g_sink.move(mouse->lX, mouse->lY);
     std::memset(data, 0, size);
   }
   return hr;
@@ -117,6 +122,11 @@ HRESULT STDMETHODCALLTYPE FilteredData(IDirectInputDevice8A* self, DWORD itemSiz
   DWORD kept = 0;
   for (DWORD i = 0; i < *count; ++i) {
     const auto* event = reinterpret_cast<const DIDEVICEOBJECTDATA*>(bytes + size_t(i) * itemSize);
+    if (kind == Kind::Mouse && !g_mouseStateSeen && g_sink.move) {
+      // an axis event's data is the signed relative movement
+      if (event->dwOfs == DIMOFS_X) g_sink.move(LONG(event->dwData), 0);
+      if (event->dwOfs == DIMOFS_Y) g_sink.move(0, LONG(event->dwData));
+    }
     if (!KeepWhileActive(kind, *event)) continue;
     if (kept != i) std::memmove(bytes + size_t(kept) * itemSize, event, itemSize);
     ++kept;

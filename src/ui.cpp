@@ -97,7 +97,11 @@ void Header(overlay::InputMode& mode, bool& open) {
   const ImVec2 top = ImGui::GetCursorPos();
   const float closeWidth = IconsLoaded() ? ImGui::GetFrameHeight()
                                          : ImGui::CalcTextSize("Close").x + ImGui::GetStyle().FramePadding.x * 2;
-  ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - closeWidth, top.y));
+  // right edge of the content region (a scrollbar narrows it), centred on the heading's line,
+  // which is taller than a button's frame
+  const float right = top.x + ImGui::GetContentRegionAvail().x;
+  const float centred = top.y + (HeadingLineHeight() - ImGui::GetFrameHeight()) * 0.5f;
+  ImGui::SetCursorPos(ImVec2(right - closeWidth, centred));
   if (IconButton(icon::kClose, "Close", "Close the menu (the menu key opens it again).", true)) open = false;
   ImGui::SetCursorPos(top);
   Heading(icon::kApp, "FNV Physics");

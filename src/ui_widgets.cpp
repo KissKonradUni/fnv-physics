@@ -78,6 +78,13 @@ void Heading(const char* icon, const char* text) {
   ImGui::Spacing();
 }
 
+float HeadingLineHeight() {
+  ImGui::PushFont(g_heading, ImGui::GetStyle().FontSizeBase * kHeadingScale);
+  const float height = ImGui::GetTextLineHeight();
+  ImGui::PopFont();
+  return height;
+}
+
 void Section(const char* text) {
   ImGui::Spacing();
   ImGui::PushFont(g_heading, ImGui::GetStyle().FontSizeBase * kSectionScale);
@@ -241,7 +248,13 @@ bool IconButton(const char* icon, const char* fallback, const char* tooltip, boo
     const float side = ImGui::GetFrameHeight();
     char label[48];
     std::snprintf(label, sizeof label, "%s##%s", icon, fallback);
+    // The glyph is one em square. With the theme's wider horizontal padding the label area was
+    // narrower than the glyph, and ImGui then pins the label left instead of centring it: every
+    // icon sat about 5 px right of the button's middle (owner). Square padding fits it exactly.
+    const float padding = ImGui::GetStyle().FramePadding.y;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padding, padding));
     pressed = ImGui::Button(label, ImVec2(side, side));
+    ImGui::PopStyleVar();
     if (flat) ImGui::PopStyleColor();
   } else {
     pressed = ImGui::Button(fallback);

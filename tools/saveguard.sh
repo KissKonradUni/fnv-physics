@@ -20,7 +20,8 @@ die() { echo "saveguard: $*" >&2; exit 2; }
 
 saves_dir() {
   if [[ -n ${SAVEGUARD_SAVES:-} ]]; then echo "$SAVEGUARD_SAVES"; return; fi
-  local env=$HOME/.local/bin/modlink-bin/var/falloutnv/install.env prefix
+  # modlink's home: $MODLINK_HOME, as modlink itself reads it, else the old install location
+  local env=${MODLINK_HOME:-$HOME/.local/bin/modlink-bin}/var/falloutnv/install.env prefix
   prefix=$(sed -n 's/^prefix *= *//p' "$env" 2>/dev/null)
   [[ -n $prefix ]] || die "no prefix in $env (run modlink detect)"
   echo "$prefix/drive_c/users/steamuser/Documents/My Games/FalloutNV/Saves"
