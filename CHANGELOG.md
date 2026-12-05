@@ -13,8 +13,8 @@ Fixes from the first round of comments on Nexus.
 - Icons sat about 5 px right of the middle of their buttons, and the close button sat higher
   than the title next to it.
 
-Known issue: on Windows with the game's own Direct3D 9 (no DXVK or other wrapper), shaders
-are patched but no draw gets deformed. Not fixed yet.
+Known issue: on native Windows, some players get patched shaders but no deformed draws. A
+Direct3D 9 wrapper (DXEX) fixed it for one player but not for another. Not fixed yet.
 
 ## 1.0.0 — 2026-11-29
 

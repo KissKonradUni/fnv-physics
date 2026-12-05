@@ -599,3 +599,7 @@ after Alt+Tab.
 - **Icon buttons use square frame padding.** The theme's horizontal padding left a label area
   narrower than the one-em glyph, and ImGui left-aligns a label that does not fit, so every
   icon sat about 5 px right of centre. The close button is also centred on the title's line.
+- **Published** release `v1.0.1` (tag on `aff4cd7`, the commit the archive was built from)
+  with `fnv_physics-1.0.1.zip`, SHA-256
+  `469b836c0771e644c76664e1ea511524c1b27a107509d350e4d872ec8a57532e`. The known-issue line was
+  corrected after the archive was built (the archive's CHANGELOG has the first wording).
